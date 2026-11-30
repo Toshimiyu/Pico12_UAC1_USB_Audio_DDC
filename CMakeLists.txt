@@ -27,7 +27,7 @@ cmake_minimum_required(VERSION 3.13)
 set(PICO_BOARD pico2 CACHE STRING "Board type: pico (RP2040) or pico2 (RP2350)")
 include(pico_sdk_import.cmake)
 
-project(pico_usb_audio C CXX ASM)
+project(Pico12_UAC1_USB_Audio_DDC C CXX ASM)
 pico_sdk_init()
 
 if(PICO_BOARD STREQUAL "pico2" AND TARGET bs2_default)
@@ -88,4 +88,7 @@ target_link_libraries(${FIRMWARE_NAME} PRIVATE
 
 pico_enable_stdio_uart(${FIRMWARE_NAME} 1)
 pico_enable_stdio_usb(${FIRMWARE_NAME} 0)
+set_target_properties(${FIRMWARE_NAME} PROPERTIES
+    OUTPUT_NAME "Pico12_UAC1_USB_Audio_DDC_${FIRMWARE_NAME}"
+)
 pico_add_extra_outputs(${FIRMWARE_NAME})

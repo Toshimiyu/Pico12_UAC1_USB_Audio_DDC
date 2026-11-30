@@ -1,4 +1,4 @@
-# Pico USB Audio UAC1
+# Pico12_UAC1_USB_Audio_DDC
 
 A USB DAC firmware for Pico Audio Pack. It receives PCM audio from a host using TinyUSB's USB Audio Class 1.0 (UAC1) support and outputs I²S through PIO and DMA. Playback diagnostics are available over a USB CDC serial port.
 
@@ -41,7 +41,7 @@ This project uses Pico SDK 2.3.1, CMake, and Ninja. Open PowerShell, change to t
 
 ```powershell
 # Change to the project directory (adjust this path if needed)
-Set-Location "C:\Users\toshi\LocalLLM\Projects\pico2-usb-audio-playground_VerFinal"
+Set-Location "C:\Users\toshi\pico2-usb-audio-playground_VerFinal"
 
 # Verify that CMake and Ninja are available
 cmake --version
@@ -56,7 +56,7 @@ cmake -S . -B build-pico2 -G Ninja -DPICO_BOARD=pico2
 cmake --build build-pico2 --target Pico2
 ```
 
-The UF2 files are `build-pico1\Pico1.uf2` and `build-pico2\Pico2.uf2`. Connect the target board in BOOTSEL mode and copy the matching UF2 file to it. If PowerShell cannot find `ninja`, add the folder containing `ninja.exe` to PATH and reopen PowerShell.
+The UF2 files are `build-pico1\Pico12_UAC1_USB_Audio_DDC_Pico1.uf2` and `build-pico2\Pico12_UAC1_USB_Audio_DDC_Pico2.uf2`. Connect the target board in BOOTSEL mode and copy the matching UF2 file to it. If PowerShell cannot find `ninja`, add the folder containing `ninja.exe` to PATH and reopen PowerShell.
 
 ### Build RAM-execution versions
 
@@ -70,7 +70,7 @@ cmake -S . -B build-pico2-ram -G Ninja -DPICO_BOARD=pico2 -DPICO_COPY_TO_RAM=ON
 cmake --build build-pico2-ram --target Pico2
 ```
 
-The RAM-execution UF2 files are `build-pico1-ram\Pico1.uf2` and `build-pico2-ram\Pico2.uf2`.
+The RAM-execution UF2 files are `build-pico1-ram\Pico12_UAC1_USB_Audio_DDC_Pico1.uf2` and `build-pico2-ram\Pico12_UAC1_USB_Audio_DDC_Pico2.uf2`.
 
 ## CDC diagnostic log
 

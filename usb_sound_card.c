@@ -44,7 +44,7 @@ static void audio_core1_entry(void) {
 
 int main(void) {
     stdio_init_all();
-    puts("Pico USB Audio UAC1 (TinyUSB)");
+    puts("Pico12_UAC1_USB_Audio_DDC (TinyUSB)");
     // USB/audio buffers and the initial board-spec system clock are prepared
     // on Core0 before Core1 claims the I2S PIO and DMA resources.
     audio_i2s_set_initial_sys_clock(48000u);
