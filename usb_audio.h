@@ -1,22 +1,22 @@
 /*
- * Copyright (c) 2020 Raspberry Pi (Trading) Ltd.
+ * BSD 3-Clause License
  *
- * SPDX-License-Identifier: BSD-3-Clause
- * 
- * Modified 2026 by Simon BEIMEL (with assistance from Gemini, Google AI)
+ * Original work:
+ * Copyright (c) 2026, BesucherPrime
+ *
+ * Modifications:
+ * Copyright (c) 2026, Toshimiyu
  */
 
 #ifndef USB_AUDIO_H
 #define USB_AUDIO_H
 
+#include <stdbool.h>
 #include <stdint.h>
+#include "pico/audio.h"
 
-// Initialisiert die USB-Hardware und startet den Audio-Stack
-void usb_sound_card_init(void);
-
-// Lautstärke-Makros für die Applikationslogik
-#define CENTER_VOLUME_INDEX 91
-#define ENCODE_DB(x) ((uint16_t)(int16_t)((x)*256))
-#define DEFAULT_VOLUME       ENCODE_DB(0)
+extern audio_buffer_pool_t *producer_pool;
+void usb_audio_init(void);
+void usb_audio_task(void);
 
 #endif

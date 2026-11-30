@@ -1,193 +1,76 @@
 /*
- * Copyright (c) 2020 Raspberry Pi (Trading) Ltd.
+ * BSD 3-Clause License
  *
- * SPDX-License-Identifier: BSD-3-Clause
- * 
- * Modified 2026 by Simon BEIMEL (with assistance from Gemini, Google AI)
+ * Original work:
+ * Copyright (c) 2026, BesucherPrime
+ *
+ * Modifications:
+ * Copyright (c) 2026, Toshimiyu
  */
 
+#include "tusb.h"
 #include "usb_descriptors.h"
-#include "pico/usb_device.h"
-#include "lufa/AudioClassCommon.h"
 
-static char *descriptor_strings[] =
-        {
-                "Raspberry Pi",
-                "Pico Examples Sound Card",
-                "0123456789AB"
-        };
+#define ITF_AUDIO_CONTROL 0u
+#define ITF_AUDIO_STREAMING 1u
+#define AUDIO_OUT_EP 0x01u
+#define AUDIO_FB_EP 0x81u
+#define CONFIG_TOTAL_LEN 253u
 
-
-const struct audio_device_config audio_device_config = {
-        .descriptor = {
-                .bLength             = sizeof(audio_device_config.descriptor),
-                .bDescriptorType     = DTYPE_Configuration,
-                .wTotalLength        = sizeof(audio_device_config),
-                .bNumInterfaces      = 2,
-                .bConfigurationValue = 0x01,
-                .iConfiguration      = 0x00,
-                .bmAttributes        = 0x80,
-                .bMaxPower           = 0x32,
-        },
-        .ac_interface = {
-                .bLength            = sizeof(audio_device_config.ac_interface),
-                .bDescriptorType    = DTYPE_Interface,
-                .bInterfaceNumber   = 0x00,
-                .bAlternateSetting  = 0x00,
-                .bNumEndpoints      = 0x00,
-                .bInterfaceClass    = AUDIO_CSCP_AudioClass,
-                .bInterfaceSubClass = AUDIO_CSCP_ControlSubclass,
-                .bInterfaceProtocol = AUDIO_CSCP_ControlProtocol,
-                .iInterface         = 0x00,
-        },
-        .ac_audio = {
-                .core = {
-                        .bLength = sizeof(audio_device_config.ac_audio.core),
-                        .bDescriptorType = AUDIO_DTYPE_CSInterface,
-                        .bDescriptorSubtype = AUDIO_DSUBTYPE_CSInterface_Header,
-                        .bcdADC = VERSION_BCD(1, 0, 0),
-                        .wTotalLength = sizeof(audio_device_config.ac_audio),
-                        .bInCollection = 1,
-                        .bInterfaceNumbers = 1,
-                },
-                .input_terminal = {
-                        .bLength = sizeof(audio_device_config.ac_audio.input_terminal),
-                        .bDescriptorType = AUDIO_DTYPE_CSInterface,
-                        .bDescriptorSubtype = AUDIO_DSUBTYPE_CSInterface_InputTerminal,
-                        .bTerminalID = 1,
-                        .wTerminalType = AUDIO_TERMINAL_STREAMING,
-                        .bAssocTerminal = 0,
-                        .bNrChannels = 2,
-                        .wChannelConfig = AUDIO_CHANNEL_LEFT_FRONT | AUDIO_CHANNEL_RIGHT_FRONT,
-                        .iChannelNames = 0,
-                        .iTerminal = 0,
-                },
-                .feature_unit = {
-                        .bLength = sizeof(audio_device_config.ac_audio.feature_unit),
-                        .bDescriptorType = AUDIO_DTYPE_CSInterface,
-                        .bDescriptorSubtype = AUDIO_DSUBTYPE_CSInterface_Feature,
-                        .bUnitID = 2,
-                        .bSourceID = 1,
-                        .bControlSize = 1,
-                        .bmaControls = {AUDIO_FEATURE_MUTE | AUDIO_FEATURE_VOLUME, 0, 0},
-                        .iFeature = 0,
-                },
-                .output_terminal = {
-                        .bLength = sizeof(audio_device_config.ac_audio.output_terminal),
-                        .bDescriptorType = AUDIO_DTYPE_CSInterface,
-                        .bDescriptorSubtype = AUDIO_DSUBTYPE_CSInterface_OutputTerminal,
-                        .bTerminalID = 3,
-                        .wTerminalType = AUDIO_TERMINAL_OUT_SPEAKER,
-                        .bAssocTerminal = 0,
-                        .bSourceID = 2,
-                        .iTerminal = 0,
-                },
-        },
-        .as_zero_interface = {
-                .bLength            = sizeof(audio_device_config.as_zero_interface),
-                .bDescriptorType    = DTYPE_Interface,
-                .bInterfaceNumber   = 0x01,
-                .bAlternateSetting  = 0x00,
-                .bNumEndpoints      = 0x00,
-                .bInterfaceClass    = AUDIO_CSCP_AudioClass,
-                .bInterfaceSubClass = AUDIO_CSCP_AudioStreamingSubclass,
-                .bInterfaceProtocol = AUDIO_CSCP_ControlProtocol,
-                .iInterface         = 0x00,
-        },
-        .as_op_interface = {
-                .bLength            = sizeof(audio_device_config.as_op_interface),
-                .bDescriptorType    = DTYPE_Interface,
-                .bInterfaceNumber   = 0x01,
-                .bAlternateSetting  = 0x01,
-                .bNumEndpoints      = 0x02,
-                .bInterfaceClass    = AUDIO_CSCP_AudioClass,
-                .bInterfaceSubClass = AUDIO_CSCP_AudioStreamingSubclass,
-                .bInterfaceProtocol = AUDIO_CSCP_ControlProtocol,
-                .iInterface         = 0x00,
-        },
-        .as_audio = {
-                .streaming = {
-                        .bLength = sizeof(audio_device_config.as_audio.streaming),
-                        .bDescriptorType = AUDIO_DTYPE_CSInterface,
-                        .bDescriptorSubtype = AUDIO_DSUBTYPE_CSInterface_General,
-                        .bTerminalLink = 1,
-                        .bDelay = 1,
-                        .wFormatTag = 1, // PCM
-                },
-                .format = {
-                        .core = {
-                                .bLength = sizeof(audio_device_config.as_audio.format),
-                                .bDescriptorType = AUDIO_DTYPE_CSInterface,
-                                .bDescriptorSubtype = AUDIO_DSUBTYPE_CSInterface_FormatType,
-                                .bFormatType = 1,
-                                .bNrChannels = 2,
-                                .bSubFrameSize = 2,
-                                .bBitResolution = 16,
-                                .bSampleFrequencyType = count_of(audio_device_config.as_audio.format.freqs),
-                        },
-                        .freqs = {
-                                AUDIO_SAMPLE_FREQ(44100),
-                                AUDIO_SAMPLE_FREQ(48000)
-                        },
-                },
-        },
-        .ep1 = {
-                .core = {
-                        .bLength          = sizeof(audio_device_config.ep1.core),
-                        .bDescriptorType  = DTYPE_Endpoint,
-                        .bEndpointAddress = AUDIO_OUT_ENDPOINT,
-                        .bmAttributes     = 5,
-                        .wMaxPacketSize   = AUDIO_MAX_PACKET_SIZE(AUDIO_FREQ_MAX),
-                        .bInterval        = 1,
-                        .bRefresh         = 0,
-                        .bSyncAddr        = AUDIO_IN_ENDPOINT,
-                },
-                .audio = {
-                        .bLength = sizeof(audio_device_config.ep1.audio),
-                        .bDescriptorType = AUDIO_DTYPE_CSEndpoint,
-                        .bDescriptorSubtype = AUDIO_DSUBTYPE_CSEndpoint_General,
-                        .bmAttributes = 1,
-                        .bLockDelayUnits = 0,
-                        .wLockDelay = 0,
-                }
-        },
-        .ep2 = {
-                .bLength          = sizeof(audio_device_config.ep2),
-                .bDescriptorType  = 0x05,
-                .bEndpointAddress = AUDIO_IN_ENDPOINT,
-                .bmAttributes     = 0x11,
-                .wMaxPacketSize   = 3,
-                .bInterval        = 0x01,
-                .bRefresh         = 2,
-                .bSyncAddr        = 0,
-        },
+static tusb_desc_device_t const device_descriptor = {
+    .bLength = sizeof(tusb_desc_device_t), .bDescriptorType = TUSB_DESC_DEVICE,
+    .bcdUSB = 0x0200, .bDeviceClass = TUSB_CLASS_MISC,
+    .bDeviceSubClass = MISC_SUBCLASS_COMMON, .bDeviceProtocol = MISC_PROTOCOL_IAD,
+    .bMaxPacketSize0 = CFG_TUD_ENDPOINT0_SIZE, .idVendor = 0x2e8a, .idProduct = 0xfedd,
+    .bcdDevice = 0x0204, .iManufacturer = 1, .iProduct = 2, .iSerialNumber = 3,
+    .bNumConfigurations = 1,
 };
 
-static struct usb_interface ac_interface;
-static struct usb_interface as_op_interface;
-static struct usb_endpoint ep_op_out, ep_op_sync;
+uint8_t const *tud_descriptor_device_cb(void) { return (uint8_t const *)&device_descriptor; }
 
-const struct usb_device_descriptor boot_device_descriptor = {
-        .bLength            = 18,
-        .bDescriptorType    = 0x01,
-        .bcdUSB             = 0x0110,
-        .bDeviceClass       = 0x00,
-        .bDeviceSubClass    = 0x00,
-        .bDeviceProtocol    = 0x00,
-        .bMaxPacketSize0    = 0x40,
-        .idVendor           = VENDOR_ID,
-        .idProduct          = PRODUCT_ID,
-        .bcdDevice          = 0x0200,
-        .iManufacturer      = 0x01,
-        .iProduct           = 0x02,
-        .iSerialNumber      = 0x03,
-        .bNumConfigurations = 0x01,
+// UAC1: alt 1 is stereo 16-bit PCM, alt 2 is stereo packed 24-bit PCM.
+// Both expose 44.1/48/88.2/96 kHz. 32-bit I2S slots are produced internally.
+uint8_t const configuration_descriptor[] = {
+    9, TUSB_DESC_CONFIGURATION, (uint8_t)CONFIG_TOTAL_LEN, (uint8_t)(CONFIG_TOTAL_LEN >> 8), 4, 1, 0, 0x80, 50,
+    // Windows stops using its legacy UAC1 interface-collection grouping when
+    // any IAD is present, so explicitly group Audio Control + Audio Streaming.
+    8, TUSB_DESC_INTERFACE_ASSOCIATION, ITF_AUDIO_CONTROL, 2,
+       TUSB_CLASS_AUDIO, 0x00, 0x00, 0x00,
+    9, TUSB_DESC_INTERFACE, ITF_AUDIO_CONTROL, 0, 0, TUSB_CLASS_AUDIO, AUDIO_SUBCLASS_CONTROL, 0, 0,
+    9, 0x24, 0x01, 0x00, 0x01, 30, 0, 1, ITF_AUDIO_STREAMING,
+    12, 0x24, 0x02, 1, 0x01, 0x01, 0, 2, 3, 0, 0, 0,
+    9, 0x24, 0x03, 2, 0x01, 0x03, 0, 1, 0,
+    9, TUSB_DESC_INTERFACE, ITF_AUDIO_STREAMING, 0, 0, TUSB_CLASS_AUDIO, AUDIO_SUBCLASS_STREAMING, 0, 0,
+    9, TUSB_DESC_INTERFACE, ITF_AUDIO_STREAMING, 1, 2, TUSB_CLASS_AUDIO, AUDIO_SUBCLASS_STREAMING, 0, 0,
+    7, 0x24, 0x01, 1, 1, 1, 0,
+    20, 0x24, 0x02, 1, 2, 2, 16, 4,
+    0x44, 0xac, 0x00, 0x80, 0xbb, 0x00, 0x88, 0x58, 0x01, 0x00, 0x77, 0x01,
+    9, TUSB_DESC_ENDPOINT, AUDIO_OUT_EP, 0x05, 0x46, 0x02, 1, 0, AUDIO_FB_EP,
+    7, 0x25, 0x01, 0x01, 0, 0, 0,
+    9, TUSB_DESC_ENDPOINT, AUDIO_FB_EP, 0x11, 3, 0, 1, 0, 0,
+    9, TUSB_DESC_INTERFACE, ITF_AUDIO_STREAMING, 2, 2, TUSB_CLASS_AUDIO, AUDIO_SUBCLASS_STREAMING, 0, 0,
+    7, 0x24, 0x01, 1, 1, 1, 0,
+    20, 0x24, 0x02, 1, 2, 3, 24, 4,
+    0x44, 0xac, 0x00, 0x80, 0xbb, 0x00, 0x88, 0x58, 0x01, 0x00, 0x77, 0x01,
+    9, TUSB_DESC_ENDPOINT, AUDIO_OUT_EP, 0x05, 0x46, 0x02, 1, 0, AUDIO_FB_EP,
+    7, 0x25, 0x01, 0x01, 0, 0, 0,
+    9, TUSB_DESC_ENDPOINT, AUDIO_FB_EP, 0x11, 3, 0, 1, 0, 0,
+    TUD_CDC_DESCRIPTOR(2, 4, 0x84, 8, 0x02, 0x83, 64),
 };
 
-const char *_get_descriptor_string(uint index) {
-    if (index <= count_of(descriptor_strings)) {
-        return descriptor_strings[index - 1];
-    } else {
-        return "";
-    }
+TU_VERIFY_STATIC(sizeof(configuration_descriptor) == CONFIG_TOTAL_LEN, "UAC1 configuration length mismatch");
+uint8_t const *tud_descriptor_configuration_cb(uint8_t index) { (void)index; return configuration_descriptor; }
+
+uint16_t const *tud_descriptor_string_cb(uint8_t index, uint16_t langid) {
+    (void)langid;
+    static uint16_t string[32];
+    static const char *const strings[] = {"", "Raspberry Pi", "Pico Audio Pack UAC1+CDC", "PICOAUDIO0001", "Audio Diagnostics CDC"};
+    if (index == 0) { string[0] = (TUSB_DESC_STRING << 8) | 4; string[1] = 0x0409; return string; }
+    if (index >= sizeof(strings) / sizeof(strings[0])) return NULL;
+    const char *text = strings[index];
+    uint8_t n = (uint8_t)strlen(text);
+    if (n > 31) n = 31;
+    string[0] = (TUSB_DESC_STRING << 8) | (2u * n + 2u);
+    for (uint8_t i = 0; i < n; ++i) string[i + 1] = (uint8_t)text[i];
+    return string;
 }

@@ -132,6 +132,23 @@ typedef struct audio_i2s_config {
 const audio_format_t *audio_i2s_setup(const audio_format_t *intended_audio_format,
                                                const audio_i2s_config_t *config);
 
+/** Change the I2S sample clock without reinitializing the PIO/DMA engine. */
+void audio_i2s_set_sample_rate(uint32_t sample_freq);
+/** Set the board-specific system clock before starting the Core1 I2S engine. */
+void audio_i2s_set_initial_sys_clock(uint32_t sample_freq);
+/** Service Core0 clock-control requests from the Core1 I2S owner loop. */
+void audio_i2s_core1_task(void);
+
+/** True when no queued or DMA-owned audio buffer remains. */
+bool audio_i2s_is_idle(void);
+/** Discard prepared audio buffers when output has not started yet. */
+void audio_i2s_discard_queued(void);
+// Number of audio frames queued in the I2S DMA and prepared-buffer pipeline.
+uint32_t audio_i2s_get_queued_frames(void);
+uint32_t audio_i2s_get_underrun_blocks(void);
+uint32_t audio_i2s_get_dma_enable_count(void);
+uint32_t audio_i2s_get_dma_disable_count(void);
+
 
 /** \brief \todo
  * \ingroup pico_audio_i2s
@@ -179,6 +196,8 @@ bool audio_i2s_connect_extra(audio_buffer_pool_t *producer, bool buffer_on_give,
  * \param enable true to enable I2S audio, false to disable.
  */
 void audio_i2s_set_enabled(bool enabled);
+// Keep I2S clocks running while replacing audio with digital zero samples.
+void audio_i2s_set_muted(bool muted);
 
 #ifdef __cplusplus
 }

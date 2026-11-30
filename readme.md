@@ -1,45 +1,97 @@
-# Pico 2 USB Sound Card Playground (Standalone)
+# Pico USB Audio UAC1
 
-This repository contains the original "USB Sound Card" example, extracted from the Raspberry Pi Pico Playground and modified to be a **standalone** project. It is specifically configured and tested for the **RP2350** (Raspberry Pi Pico 2).
+Pico Audio Pack向けのUSB DACファームウェアです。TinyUSBのUAC1でPCからPCM音声を受信し、PIOとDMAを使ってI²Sへ出力します。USB CDCシリアルポートから再生状態を診断できます。
 
-## Overview
-This project demonstrates how to turn a Raspberry Pi Pico 2 into a USB-DAC. It uses the native Pico SDK audio and USB libraries to receive audio data from a host PC and output it via I2S.
+[English version](README.en.md)
 
-- **Core:** RP2350 (Cortex-M33)
-- **Audio Format:** 16-bit PCM Stereo @ 44.1kHz / 48kHz
-- **Output:** I2S (Data: GPIO 18, Clock Base: GPIO 16)
-- **USB Stack:** Pico SDK Native `pico_usb_device`
+## 対応ハードウェアと形式
 
-## Hardware Requirements
-- **Raspberry Pi Pico 2** (RP2350)
-- An I2S DAC (e.g., PCM5102 or similar)
-- USB Cable
+- Raspberry Pi Pico（RP2040）およびPico 2（RP2350）
+- USB Audio Class 1.0（UAC1）、USB CDC診断ポート
+- ステレオPCM：16bitおよびpacked 24bit
+- サンプルレート：44.1、48、88.2、96kHz
+- I²S出力：左右各32bitスロット
+- Pico Audio Packのピン配置：DATA/GP9、BCLK/GP10、LRCLK/GP11
+- LUFAは使用せず、USBデバイス機能はTinyUSBで実装
 
-## How to Build
-1. Make sure you have the **Pico SDK (version 2.0.0 or higher)** installed and the `PICO_SDK_PATH` environment variable set.
-2. Create a build directory:
-   ```bash
-   mkdir build
-   cd build
+## クロック設定
 
-3. Initialize CMake for the RP2350:
-   Bash
-   cmake -DPICO_BOARD=pico2 ..
-   Build the project:
+サンプルレート系統ごとにクロックを設定します。
 
-4. Bash
-   make
+| ボード | 44.1／88.2kHz系 | 48／96kHz系 | コア電圧設定 |
+| --- | ---: | ---: | --- |
+| Pico（RP2040） | 176MHz | 192MHz | 1.15V |
+| Pico 2（RP2350） | 330MHz | 360MHz | 1.25V |
 
-## Project Structure
-usb_sound_card.c: The main entry point and hardware initialization.
+レート切替時はI²S PIOの分周比も更新します。Pico 2のビルドでは既存ハードウェア設定に合わせ、フラッシュのSPIクロック分周比を3にしています。
 
-usb_audio.c / .h: Decoupled USB Audio Class (UAC) handling logic.
+## 音声処理と水位制御
 
-usb_descriptors.c / .h: USB device and configuration descriptors.
+- USB OUTのPCMをTinyUSBのFIFOから受け取り、32bit I²Sスロット用サンプルに変換してDMAバッファーへ渡します。
+- 256フレームのDMAバッファーを16個使い、リング容量は4096フレームです。
+- 再生開始水位はリング容量の40%（約1638フレーム）、PI制御の目標水位は50%（2048フレーム）です。
+- 水位制御はPI（比例・積分）制御です。フィードバックでホストとデバイスのクロック差を補正します。
+- Core 0がUSB、PCM変換、バッファー水位とフィードバックを処理し、Core 1がI²SとDMAを処理します。
+- レート切替では旧データの終端をフェードアウトし、新レートのデータを別バッファーに保持してからI²Sを切り替えます。ストリーム停止が続いた場合は古いキューを破棄し、再生再開時に再充填します。
+- ストリーム開始・再開・レート切替時はPCMにフェードインを適用します。DMAアンダーラン時は直前のPCM値から短くフェードアウトして無音へ移ります。
 
-## Notes
-* This is a "Playground" example. It serves as a stable 16-bit baseline before moving towards more advanced implementations (like 32-bit high-res support or alternative USB stacks).
-* Modified 2026 by Simon BEIMEL (with assistance from Gemini, Google AI)
+## ビルド（PowerShell）
 
-## License
-BSD-3-Clause (consistent with Raspberry Pi Pico SDK examples)
+Pico SDK 2.3.1、CMake、Ninjaを使用します。PowerShellを開き、プロジェクトのルートフォルダーへ移動してから実行してください。PicoとPico 2は別々のビルドディレクトリにします。
+
+```powershell
+# プロジェクトのフォルダーへ移動（実際の保存先に合わせてください）
+Set-Location "C:\Users\toshi\LocalLLM\Projects\pico2-usb-audio-playground_VerFinal"
+
+# CMakeとNinjaが認識されることを確認
+cmake --version
+ninja --version
+
+# Pico（RP2040）を構成してビルド
+cmake -S . -B build-pico1 -G Ninja -DPICO_BOARD=pico
+cmake --build build-pico1 --target Pico1
+
+# Pico 2（RP2350）を構成してビルド
+cmake -S . -B build-pico2 -G Ninja -DPICO_BOARD=pico2
+cmake --build build-pico2 --target Pico2
+```
+
+生成されるUF2は `build-pico1\Pico1.uf2` と `build-pico2\Pico2.uf2` です。対象ボードをBOOTSELモードで接続し、対応するUF2をコピーしてください。`ninja` が認識されない場合は、Ninjaの実行ファイルがあるフォルダーをPATHへ追加してからPowerShellを開き直してください。
+
+### RAM実行版をビルドする場合
+
+標準版とは別のビルドフォルダーを使い、`PICO_COPY_TO_RAM=ON`を指定します。UF2はフラッシュから起動し、起動時にプログラムをSRAMへコピーして実行します。
+
+```powershell
+cmake -S . -B build-pico1-ram -G Ninja -DPICO_BOARD=pico -DPICO_COPY_TO_RAM=ON
+cmake --build build-pico1-ram --target Pico1
+
+cmake -S . -B build-pico2-ram -G Ninja -DPICO_BOARD=pico2 -DPICO_COPY_TO_RAM=ON
+cmake --build build-pico2-ram --target Pico2
+```
+
+RAM実行版のUF2は `build-pico1-ram\Pico1.uf2` と `build-pico2-ram\Pico2.uf2` です。
+
+## CDC診断ログ
+
+Tera TermなどでUSB CDCポートを開くと、`AUDIO`行と状態遷移イベントが出力されます。
+
+- `rate` / `bits`：現在のサンプルレートとビット深度
+- `host`：ホストから受信したPCMフレームの実測レート
+- `rxp`：USB音声パケット受信数/秒
+- `fb` / `tx`：現在のフィードバックレートと送信数/秒
+- `clk`：実際のシステムクロック（kHz）
+- `ring`：リングバッファーの水位（フレーム）
+- `pct`：目標水位2048フレームに対する割合。100%が目標水位です
+- `under`：DMAアンダーラン累積数。再生停止後は増える場合があるため、再生中に増え続けるかを確認してください
+- `i2srate`、`dmaon`、`dmaoff`、`outstart`、`outstop`：I²Sレート適用および出力状態のカウンター
+
+## 動作確認状況
+
+Windows 11とPico（RP2040）およびPico 2（RP2350）の実機で動作確認済みです。通常のXIP版に加えて、`PICO_COPY_TO_RAM=ON`で作成したRAM実行版も両ボードで起動・動作確認済みです。対応レート・ビット深度の切替と長時間再生を確認し、長時間再生中にポップノイズが発生しないことも確認しています。176/192MHzのクロック切替ログでは、各レート系統に対応したクロック値が記録されています。ホストや再生ソフトによる動作差は、環境ごとに確認してください。
+
+## ライセンスと改修履歴
+
+本プロジェクトはBSD 3-Clause Licenseに基づきます。元の著作権表示と改修者表示はソースコードを参照してください。
+
+主な改修：LUFAからTinyUSBへの移行、UAC1化、Pico/Pico 2対応、16/24bitと最大96kHz対応、PI水位制御、フィードバック制御、レート切替時のPCMフェードおよびI²S状態回復。
