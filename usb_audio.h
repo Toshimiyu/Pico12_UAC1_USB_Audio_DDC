@@ -15,8 +15,11 @@
 #include <stdint.h>
 #include "pico/audio.h"
 
+// Core 0 fills this pool; the Core 1 I2S driver consumes its audio buffers.
 extern audio_buffer_pool_t *producer_pool;
+// Create the pool and initialize the TinyUSB device before launching Core 1.
 void usb_audio_init(void);
+// Service USB, audio conversion, feedback, and diagnostics on Core 0.
 void usb_audio_task(void);
 
 #endif

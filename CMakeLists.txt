@@ -24,7 +24,8 @@ endif()
 # ====================================================================================
 
 cmake_minimum_required(VERSION 3.13)
-# Keep the declaration in the format recognized by the Raspberry Pi Pico VS Code extension.
+# Default to Pico 2; -DPICO_BOARD=pico selects Pico. CMake caches this choice
+# in each build directory. Keep this format for the Pico VS Code extension.
 set(PICO_BOARD pico2 CACHE STRING "Board type")
 include(pico_sdk_import.cmake)
 
@@ -36,6 +37,7 @@ if(PICO_BOARD STREQUAL "pico2" AND TARGET bs2_default)
     target_compile_definitions(bs2_default PRIVATE PICO_FLASH_SPI_CLKDIV=3)
 endif()
 
+# Each board has its own target and UF2 name.
 if(PICO_BOARD STREQUAL "pico")
     set(FIRMWARE_NAME Pico1)
 elseif(PICO_BOARD STREQUAL "pico2")
@@ -48,6 +50,7 @@ add_subdirectory(lib/pico_util_buffer)
 add_subdirectory(lib/pico_audio)
 add_subdirectory(lib/pico_audio_i2s)
 
+# Compile TinyUSB from the bundled sources rather than from the Pico SDK.
 add_executable(${FIRMWARE_NAME}
     usb_sound_card.c
     usb_audio.c
@@ -67,11 +70,6 @@ target_include_directories(${FIRMWARE_NAME} PRIVATE
 )
 
 target_compile_definitions(${FIRMWARE_NAME} PRIVATE
-    CFG_TUSB_MCU=OPT_MCU_RP2040
-    CFG_TUSB_OS=OPT_OS_PICO
-    CFG_TUSB_DEBUG=0
-    CFG_TUD_ENABLED=1
-    CFG_TUD_MAX_SPEED=OPT_MODE_FULL_SPEED
     PICO_AUDIO_I2S_MONO_OUTPUT=0
     PICO_AUDIO_I2S_MONO_INPUT=0
 )
@@ -89,6 +87,7 @@ target_link_libraries(${FIRMWARE_NAME} PRIVATE
 
 pico_enable_stdio_uart(${FIRMWARE_NAME} 1)
 pico_enable_stdio_usb(${FIRMWARE_NAME} 0)
+# The diagnostic USB CDC interface is provided by TinyUSB, not stdio USB.
 set_target_properties(${FIRMWARE_NAME} PROPERTIES
     OUTPUT_NAME "Pico12_UAC1_USB_Audio_DDC_${FIRMWARE_NAME}"
 )

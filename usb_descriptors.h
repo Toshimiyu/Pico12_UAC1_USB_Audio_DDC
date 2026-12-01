@@ -10,5 +10,6 @@
 
 #ifndef USB_DESCRIPTORS_H
 #define USB_DESCRIPTORS_H
+// Descriptor definitions share endpoint numbers and audio settings with the firmware.
 #include "Common.h"
 #endif

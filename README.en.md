@@ -2,7 +2,18 @@
 
 A USB DAC firmware for Pico Audio Pack. It receives PCM audio from a host using TinyUSB's USB Audio Class 1.0 (UAC1) support and outputs I²S through PIO and DMA. Playback diagnostics are available over a USB CDC serial port.
 
+Based on the original implementation, this project adds a migration to TinyUSB, Pico 2 support, USB feedback and PI buffer-level control, sample-rate switching, and more.
+
 [日本語版](readme.md)
+
+## Highlights
+
+- TinyUSB-based USB Audio Class 1.0 for Pico and Pico 2
+- 16-bit and packed 24-bit stereo PCM at up to 96 kHz
+- Buffer-level control using USB feedback and a PI controller
+- Sample-rate and bit-depth switching
+- Fade-in at stream start, resume, and rate changes, and fade-out on DMA underrun
+- USB CDC diagnostic log
 
 ## Supported hardware and audio formats
 
@@ -13,6 +24,21 @@ A USB DAC firmware for Pico Audio Pack. It receives PCM audio from a host using 
 - I²S output: 32-bit slots per channel
 - Pico Audio Pack pin assignment: DATA/GP9, BCLK/GP10, LRCLK/GP11
 - LUFA is not used; USB device support is implemented with TinyUSB
+
+## Supported operating systems and test environment
+
+- Windows 11: verified on 26H2. When using Foobar2000 in WASAPI mode, match the source sample rate to the Windows sample rate before playback. In the ASIO4ALL 2.22 test, playback also worked with different sample rates.
+- Android: UAC1 support. Onkyo HF Player was verified on hardware using both the standard Android driver and the HF Player USB driver.
+
+Test environment:
+
+| Item | Environment |
+| --- | --- |
+| Hardware | Raspberry Pi Pico 2 (RP2350), Pico Audio Pack (PCM5100A), Sony XQ-ES44 |
+| Windows | Windows 11 26H2, Foobar2000 v2.26.1 (x64), ASIO4ALL 2.22 |
+| Android | Android 16, Onkyo HF Player v2.15.2 |
+
+The recommended build environment is Pico SDK v2.3.1 with Toolchain 15_2_Rel1.
 
 ## System clock profiles
 
@@ -38,11 +64,13 @@ The I²S PIO divider is updated when the sample rate changes. The Pico 2 build s
 
 ## Build with PowerShell
 
+The current VS Code `build` configuration produces the standard Pico 2 (XIP) build. Board and RAM-execution settings are cached per CMake build directory, so check the output if you change the configuration.
+
 This project uses Pico SDK 2.3.1, CMake, and Ninja. Open PowerShell, change to the project root directory, and use a separate build directory for each board.
 
 ```powershell
 # Change to the project directory (adjust this path if needed)
-Set-Location "C:\Users\toshi\pico2-usb-audio-playground_VerFinal"
+Set-Location "C:\path\to\Pico12_UAC1_USB_Audio_DDC"
 
 # Verify that CMake and Ninja are available
 cmake --version
@@ -61,17 +89,30 @@ The UF2 files are `build-pico1\Pico12_UAC1_USB_Audio_DDC_Pico1.uf2` and `build-p
 
 ### Build RAM-execution versions
 
-Use separate build directories and set `PICO_COPY_TO_RAM=ON`. The UF2 still boots from flash, then copies the program into SRAM at startup for execution.
+In PowerShell, change to the project root and build with `PICO_COPY_TO_RAM=ON`. Adjust the directory below to match your checkout. The build output goes into the directory specified by `-B`, separate from VS Code's `build` directory.
+
+Pico (RP2040):
 
 ```powershell
+Set-Location "C:\path\to\Pico12_UAC1_USB_Audio_DDC"
 cmake -S . -B build-pico1-ram -G Ninja -DPICO_BOARD=pico -DPICO_COPY_TO_RAM=ON
 cmake --build build-pico1-ram --target Pico1
+```
 
+Pico 2 (RP2350):
+
+```powershell
+Set-Location "C:\path\to\Pico12_UAC1_USB_Audio_DDC"
 cmake -S . -B build-pico2-ram -G Ninja -DPICO_BOARD=pico2 -DPICO_COPY_TO_RAM=ON
 cmake --build build-pico2-ram --target Pico2
 ```
 
-The RAM-execution UF2 files are `build-pico1-ram\Pico12_UAC1_USB_Audio_DDC_Pico1.uf2` and `build-pico2-ram\Pico12_UAC1_USB_Audio_DDC_Pico2.uf2`.
+| Board | RAM-execution UF2 within the project |
+| --- | --- |
+| Pico | `build-pico1-ram\Pico12_UAC1_USB_Audio_DDC_Pico1.uf2` |
+| Pico 2 | `build-pico2-ram\Pico12_UAC1_USB_Audio_DDC_Pico2.uf2` |
+
+Connect the target board in BOOTSEL mode and copy its RAM-execution UF2 file. The UF2 boots from flash, then copies the program into SRAM at startup for execution.
 
 ## CDC diagnostic log
 
@@ -89,9 +130,28 @@ Open the USB CDC serial port with a terminal such as Tera Term to see periodic `
 
 ## Validation status
 
-The firmware has been verified on physical Pico (RP2040) and Pico 2 (RP2350) boards with Windows 11. In addition to the standard XIP build, the `PICO_COPY_TO_RAM=ON` RAM-execution build has been started and verified on both boards. Supported format and sample-rate changes, extended playback, and pop-free playback during the extended test have been confirmed. Logs from the 176/192 MHz clock-switch profile show the expected clock for each sample-rate family. Behavior can vary by host and playback application, so validate on the intended setup.
+The cause of audio dropouts has not yet been identified. Potential causes in the code have been addressed, and no pop noise was detected during testing in the experimental setup. No pop noise was observed in the latest standard-build playback test at 96 kHz / 24-bit either, but this does not establish that the dropouts have been resolved.
 
-The hardware results above predate the addition of the old-format ring. With the ring enabled, RAM-execution builds succeeded for both boards, and their ELF files place `main` in SRAM. The old-format ring uses about 54.6 KiB of static RAM. Hardware startup, extended playback, and frame loss during switches remain unverified for these builds.
+The following hardware results were obtained with Windows 11 **before the old-format ring was added**.
+
+| Item | Status |
+| --- | --- |
+| Pico (RP2040) / Pico 2 (RP2350) | Verified on both boards |
+| Standard XIP / RAM-execution builds | Startup and operation verified on both boards |
+| 44.1 / 48 / 88.2 / 96 kHz, 16-bit / 24-bit | Switching between supported rates and bit depths verified |
+| Extended playback | Verified; no pop noise detected during playback |
+| 176 / 192 MHz clock switching | Expected clock for each sample-rate family confirmed in logs |
+
+Hardware logs were checked for RAM-execution builds on both boards after adding the old-format ring:
+
+| Item | Status |
+| --- | --- |
+| RAM-execution builds | Succeeded for both boards; ELF files confirm `main` is in SRAM |
+| Pico (RP2040) | Switches recorded for 44.1 / 48 / 88.2 / 96 kHz and 16-bit / 24-bit |
+| Pico 2 (RP2350) | A continuous segment of about 4 minutes 49 seconds recorded at 96 kHz / 24-bit |
+| Number of frames lost during switches | Not yet verified |
+
+The logs show underrun counts increasing around switches and when reception stops. Logs alone cannot establish whether dropouts or pop noise were audible. The old-format ring uses about 54.6 KiB of static RAM. Behavior can vary by host and playback application, so validate on the intended setup.
 
 ## License and modifications
 

@@ -19,6 +19,7 @@
 #include <stdio.h>
 #include <string.h>
 
+// Q30 stores a fractional gain as an integer: 1.0 is represented by 1 << 30.
 #define AUDIO_GAIN_UNITY (1u << 30)
 #define AUDIO_DEFAULT_GAIN_Q30 ((uint32_t)(DEFAULT_GAIN_RATIO * AUDIO_GAIN_UNITY))
 
@@ -31,6 +32,7 @@ static const uint32_t supported_rates[] = {AUDIO_SAMPLE_RATES(AUDIO_RATE_HZ)};
 static uint32_t active_rate = AUDIO_DEFAULT_RATE;
 static uint32_t pending_rate;
 static uint8_t active_resolution = 16u;
+// USB alternate setting 0 is stopped, 1 is 16-bit, and 2 is 24-bit.
 static uint8_t active_alt;
 static bool streaming;
 static int16_t playback_volume[AUDIO_PLAYBACK_CHANNELS];
@@ -52,6 +54,7 @@ static volatile uint32_t host_alt_close_count;
 static volatile uint32_t i2s_rate_apply_count;
 static volatile uint32_t audio_output_start_count;
 static volatile uint32_t audio_output_stop_count;
+// Queue small events first; format and send them later through USB CDC.
 typedef struct {
     uint32_t t_ms;
     uint32_t type;
@@ -74,9 +77,12 @@ static volatile uint32_t audio_diag_event_write;
 static volatile uint32_t audio_diag_event_read;
 static volatile uint32_t audio_diag_event_drops;
 static uint32_t last_rx_packet_us;
+// The controller uses Q16 fixed point (16 fractional bits) to avoid floats.
 static int64_t feedback_level_q16;
 static int64_t feedback_integral_hz_q16;
 static uint32_t feedback_last_update_us;
+static uint32_t feedback_next_publish_us;
+static bool feedback_published;
 static uint32_t feedback_transient_remaining_us;
 static bool rate_change_request_pending;
 static bool rate_change_pending;
@@ -88,6 +94,7 @@ static uint64_t output_stop_deadline_us;
 static uint32_t rate_change_old_bytes_remaining;
 static audio_buffer_t *staging_buffer;
 static volatile uint32_t staging_frames;
+// A circular queue of decoded stereo frames, stored as signed 32-bit samples.
 typedef struct {
     int32_t (*samples)[2];
     uint32_t capacity;
@@ -95,6 +102,7 @@ typedef struct {
     uint32_t queued_frames;
 } pcm_ring_t;
 
+// Keep new-rate frames separate from old-format frames collected on close.
 static int32_t transition_samples[AUDIO_TRANSITION_BUFFER_FRAMES][2];
 static int32_t format_tail_samples[AUDIO_FORMAT_TAIL_BUFFER_FRAMES][2];
 static pcm_ring_t transition_pcm = {transition_samples, AUDIO_TRANSITION_BUFFER_FRAMES, 0, 0};
@@ -125,6 +133,7 @@ static void record_audio_diag_event(uint32_t type, uint32_t value, uint32_t aux)
         __atomic_fetch_add(&audio_diag_event_drops, 1u, __ATOMIC_RELAXED);
         return;
     }
+    // Publish the event only after all of its fields have been written.
     audio_diag_event_t *event = &audio_diag_events[write % AUDIO_DIAG_EVENT_CAPACITY];
     event->t_ms = time_us_32() / 1000u;
     event->type = type;
@@ -204,7 +213,16 @@ static void reset_rate_diagnostics_window(void) {
 }
 
 static void publish_feedback_value(void) {
+    // TinyUSB can answer every 1 ms poll with the most recently published value.
+    uint32_t now_us = time_us_32();
+    if (feedback_published && (int32_t)(now_us - feedback_next_publish_us) < 0) return;
     if (tud_audio_fb_set(feedback_applied_q16)) {
+        // Preserve cadence through small task delays. After a missed period,
+        // restart from now so the next update does not try to catch up.
+        bool on_schedule = feedback_published &&
+            now_us - feedback_next_publish_us < AUDIO_FB_REFRESH_US;
+        feedback_next_publish_us = (on_schedule ? feedback_next_publish_us : now_us) + AUDIO_FB_REFRESH_US;
+        feedback_published = true;
         __atomic_fetch_add(&feedback_set_success_count, 1u, __ATOMIC_RELAXED);
     } else {
         __atomic_fetch_add(&feedback_set_failures, 1u, __ATOMIC_RELAXED);
@@ -212,6 +230,7 @@ static void publish_feedback_value(void) {
 }
 
 static bool buffer_available_with_reserve(void) {
+    // Leave one free buffer available for the fade-out at a stream boundary.
     uint32_t save = spin_lock_blocking(producer_pool->free_list_spin_lock);
     audio_buffer_t *buffer = producer_pool->free_list;
     bool available = buffer && buffer->next;
@@ -225,6 +244,7 @@ static bool supported_rate(uint32_t rate) {
 }
 
 static int32_t read_s24_le(const uint8_t *p) {
+    // Combine three little-endian bytes and extend the sign to 32 bits.
     int32_t v = (int32_t)((uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16));
     return (v & 0x00800000) ? (v | (int32_t)0xff000000) : v;
 }
@@ -235,6 +255,7 @@ static void request_transition(void) {
 }
 
 static void flush_staging_buffer(void) {
+    // Hand a filled or partially filled buffer to the I2S consumer.
     if (!staging_buffer || !staging_frames) return;
     audio_buffer_t *buffer = staging_buffer;
     uint32_t frames = staging_frames;
@@ -290,6 +311,7 @@ static void transfer_pcm_ring(pcm_ring_t *ring) {
 }
 
 static void transfer_transition_frames(void) {
+    // Earlier transition data must be queued before the old-format tail.
     transfer_pcm_ring(&transition_pcm);
     if (!transition_pcm.queued_frames) transfer_pcm_ring(&format_tail_pcm);
 }
@@ -342,6 +364,7 @@ static void set_rate(uint32_t rate) {
         (!rate_change_request_pending && !rate_change_pending && active_rate == rate)) return;
     pending_rate = rate;
     rate_change_request_pending = true;
+    // Bytes already in the USB FIFO belong to the old sample rate.
     rate_change_old_bytes_remaining = tud_audio_available();
     reset_rate_diagnostics_window();
     // Already decoded transition frames belong to active_rate. Drain them
@@ -349,6 +372,7 @@ static void set_rate(uint32_t rate) {
 }
 
 static void begin_rate_transition(void) {
+    // Wait for old-rate FIFO and transition data before changing the clock.
     if (!rate_change_request_pending || rate_change_old_bytes_remaining ||
         rate_change_pending || transition_frames_pending()) return;
     rate_change_request_pending = false;
@@ -369,6 +393,7 @@ bool tud_audio_set_itf_cb(uint8_t rhport, tusb_control_request_t const *request)
         if (previous_alt != alt && previous_alt != 0) tail_fade_pending = true;
         streaming = (alt != 0);
         active_alt = alt;
+        feedback_published = false;
         if (streaming) {
             // A quick ALT 0 during a format change is canceled when the new
             // alternate setting opens. If playback remains stopped, retire
@@ -378,6 +403,7 @@ bool tud_audio_set_itf_cb(uint8_t rhport, tusb_control_request_t const *request)
             output_stop_pending = true;
             output_stop_deadline_us = time_us_64() + AUDIO_OUTPUT_STOP_DELAY_US;
         }
+        // The alternate setting determines how many bytes make up each sample.
         active_resolution = (alt == 2u) ? 24u : 16u;
         reset_rate_diagnostics_window();
         if (streaming) {
@@ -410,6 +436,7 @@ bool tud_audio_set_itf_close_ep_cb(uint8_t rhport, tusb_control_request_t const 
 }
 
 static bool is_playback_volume_request(tusb_control_request_t const *request) {
+    // Volume is exposed separately for the left and right playback channels.
     uint8_t channel = (uint8_t)request->wValue;
     return request->wIndex == ((AUDIO_PLAYBACK_FEATURE_UNIT << 8) | ITF_AUDIO_CONTROL)
         && (request->wValue >> 8) == AUDIO10_FU_CTRL_VOLUME
@@ -424,6 +451,7 @@ bool tud_audio_set_req_entity_cb(uint8_t rhport, tusb_control_request_t const *r
     int16_t volume = (int16_t)((uint16_t)buffer[0] | ((uint16_t)buffer[1] << 8));
     if (volume != INT16_MIN && (volume < AUDIO_VOLUME_MIN || volume > AUDIO_VOLUME_MAX)) return false;
 
+    // Convert UAC1's 1/256 dB units to a linear Q30 multiplier.
     playback_volume[channel_index] = volume;
     playback_gain[channel_index] = volume == INT16_MIN ? 0u
         : (uint32_t)(powf(10.0f, (float)volume / (20.0f * 256.0f)) * AUDIO_DEFAULT_GAIN_Q30);
@@ -467,6 +495,7 @@ bool tud_audio_get_req_ep_cb(uint8_t rhport, tusb_control_request_t const *reque
 }
 
 void tud_umount_cb(void) {
+    // USB disconnect invalidates the old stream and any buffered transitions.
     audio_i2s_set_muted(true);
     audio_i2s_discard_queued();
     if (staging_buffer) {
@@ -503,6 +532,7 @@ void tud_cdc_line_state_cb(uint8_t itf, bool dtr, bool rts) {
 void tud_audio_feedback_params_cb(uint8_t func_id, uint8_t alt, audio_feedback_params_t *param) {
     (void)func_id;
     (void)alt;
+    // The application publishes feedback itself instead of using TinyUSB's controller.
     param->method = AUDIO_FEEDBACK_METHOD_DISABLED;
     param->sample_freq = active_rate;
 }
@@ -533,6 +563,7 @@ void tud_audio_rx_packet_cb(uint8_t func_id, uint8_t alt, uint16_t bytes) {
 }
 
 static void update_feedback_controller(void) {
+    // USB full-speed feedback is expressed here as Q16 samples per 1 ms frame.
     uint32_t nominal = (uint32_t)(((uint64_t)active_rate << 16u) / 1000u);
     if (!streaming || rate_change_pending) {
         feedback_applied_q16 = nominal;
@@ -557,7 +588,6 @@ static void update_feedback_controller(void) {
     uint32_t now_us = time_us_32();
     uint32_t dt_us = now_us - feedback_last_update_us;
     feedback_last_update_us = now_us;
-    if (!dt_us) dt_us = 1000u;
     if (dt_us > 20000u) dt_us = 20000u;
 
     uint32_t ring_frames = audio_ring_frames();
@@ -574,6 +604,7 @@ static void update_feedback_controller(void) {
 
     int64_t alpha_q16 = ((int64_t)dt_us << 16u) / (AUDIO_FB_LEVEL_TAU_US + dt_us);
     feedback_level_q16 += ((level_now_q16 - feedback_level_q16) * alpha_q16) >> 16u;
+    // A positive error means the ring is below its target and needs more data.
     int64_t error_q16 = ((int64_t)AUDIO_RING_TARGET_FRAMES << 16u) - feedback_level_q16;
 
     // The source PI gains are Kp=0.50 Hz/frame and Ki=0.0625 Hz/(frame*s).
@@ -636,9 +667,9 @@ static void update_feedback_controller(void) {
     if (desired < minimum) desired = minimum;
     if (desired > maximum) desired = maximum;
 
-    // Slew-limit feedback to 2 Hz per 1 ms update to avoid an audible wobble
-    // as the ring re-centres after a stream/rate switch.
-    const int64_t slew_limit_q16 = ((int64_t)AUDIO_FB_SLEW_HZ_PER_MS << 16u) / 1000u;
+    // Scale the Hz/ms limit by elapsed time and convert to Q16 samples/frame.
+    const int64_t slew_limit_q16 =
+        ((int64_t)AUDIO_FB_SLEW_HZ_PER_MS * dt_us << 16u) / 1000000u;
     int64_t applied = feedback_applied_q16 ? feedback_applied_q16 : nominal;
     if (desired > applied + slew_limit_q16) desired = applied + slew_limit_q16;
     if (desired < applied - slew_limit_q16) desired = applied - slew_limit_q16;
@@ -660,6 +691,7 @@ static void consume_audio_packet(bool closing_format) {
     if (!closing_format && (format_tail_pcm.queued_frames ||
         (!rate_change_pending && transition_pcm.queued_frames))) return;
 
+    // During a switch, save decoded frames until the output can accept them.
     pcm_ring_t *destination = NULL;
     if (closing_format) destination = &format_tail_pcm;
     else if (streaming && rate_change_pending) destination = &transition_pcm;
@@ -711,6 +743,7 @@ static void consume_audio_packet(bool closing_format) {
     const uint8_t *src = packet;
     for (uint32_t i = 0; i < frames; ++i) {
         int32_t left, right;
+        // Align 16-bit or packed 24-bit PCM to the top of each 32-bit I2S slot.
         if (active_resolution == 24u) {
             left = read_s24_le(src) * 256;
             right = read_s24_le(src + 3) * 256;
@@ -742,6 +775,7 @@ static void service_tail_fade(void) {
 }
 
 void usb_audio_init(void) {
+    // One stereo frame contains two 32-bit samples, or eight bytes.
     static audio_buffer_format_t buffer_format = {.format = &stream_format, .sample_stride = 8};
     producer_pool = audio_new_producer_pool(&buffer_format, AUDIO_POOL_BUFFERS, AUDIO_BUFFER_FRAMES);
     if (!producer_pool) panic("audio buffer allocation failed");
@@ -887,8 +921,6 @@ void usb_audio_task(void) {
     // flush them after the audio path has had priority in this task iteration.
     flush_audio_diag_events();
 
-    // CDC formatting and writes are deferred whenever received audio remains
-    // queued, so diagnostics cannot delay the audio packet path.
     uint32_t now_us = time_us_32();
     // Audio processing above always has priority. Once per second, emit a
     // single non-blocking diagnostics line even during continuous playback;

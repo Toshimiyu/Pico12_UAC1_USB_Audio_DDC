@@ -34,6 +34,7 @@ CU_REGISTER_DEBUG_PINS(audio_timing)
 #define GPIO_FUNC_PIOx __CONCAT(GPIO_FUNC_PIO, PICO_AUDIO_I2S_PIO)
 #define DREQ_PIOx_TX0 __CONCAT(__CONCAT(DREQ_PIO, PICO_AUDIO_I2S_PIO), _TX0)
 
+// Shared between the I2S owner core, DMA interrupt, and audio producer.
 struct {
     audio_buffer_t *playing_buffer[2];
     uint32_t freq;
@@ -108,6 +109,7 @@ const audio_format_t *audio_i2s_setup(const audio_format_t *intended_audio_forma
     shared_state.dma_channel[0] = dma_a;
     shared_state.dma_channel[1] = (uint8_t)dma_b;
 
+    // Chain two DMA channels so one can play while the other is reloaded.
     for (uint i = 0; i < 2; ++i) {
         uint channel = shared_state.dma_channel[i];
         dma_channel_config dma_config = dma_channel_get_default_config(channel);
@@ -127,6 +129,7 @@ const audio_format_t *audio_i2s_setup(const audio_format_t *intended_audio_forma
 static audio_buffer_pool_t *audio_i2s_consumer;
 
 static void queued_frames_add(int32_t delta) {
+    // Track prepared and DMA-owned frames for the producer's feedback control.
     if (delta >= 0) __atomic_fetch_add(&queued_frames_lockfree, (uint32_t)delta, __ATOMIC_RELAXED);
     else __atomic_fetch_sub(&queued_frames_lockfree, (uint32_t)(-delta), __ATOMIC_RELAXED);
 }
@@ -217,13 +220,15 @@ static void update_pio_frequency(uint32_t sample_freq) {
     assert(system_clock_frequency < 0x40000000);
     // The PIO program now clocks 32-bit left and right slots (128 PIO cycles
     // per stereo frame), twice the width of the original 16-bit-slot program.
-    uint32_t divider = (uint32_t)(((uint64_t)system_clock_frequency * 2u + sample_freq / 2u) / sample_freq); // 8.8 fixed-point divider
+    // The divider is in 16.8 fixed point: eight bits represent the fraction.
+    uint32_t divider = (uint32_t)(((uint64_t)system_clock_frequency * 2u + sample_freq / 2u) / sample_freq);
     assert(divider < 0x1000000);
     pio_sm_set_clkdiv_int_frac(audio_pio, shared_state.pio_sm, divider >> 8u, divider & 0xffu);
     shared_state.freq = sample_freq;
 }
 
 static void core1_send_command(uint32_t command, uint32_t sample_freq) {
+    // Publish the request, wake Core 1, and wait until it acknowledges the work.
     uint32_t sequence = core1_command_seq + 1u;
     core1_command = command;
     core1_command_rate = sample_freq;
@@ -241,6 +246,7 @@ void audio_i2s_core1_task(void) {
         core1_resume_after_rate = audio_enabled;
         if (audio_enabled) audio_i2s_set_enabled(false);
     } else if (core1_command == CORE1_CMD_RECONFIGURE) {
+        // Restart the PIO at a known frame boundary after changing its divider.
         uint32_t sample_freq = core1_command_rate;
         update_pio_frequency(sample_freq);
         pio_sm_restart(audio_pio, shared_state.pio_sm);
@@ -344,6 +350,7 @@ static void pass_thru_producer_give(audio_connection_t *connection, audio_buffer
     if (connection->producer_pool->format->sample_freq != shared_state.freq) {
         update_pio_frequency(connection->producer_pool->format->sample_freq);
     }
+    // Transfer the producer's buffer directly to the consumer without copying.
     queued_frames_add((int32_t)buffer->sample_count);
     queue_full_audio_buffer(connection->consumer_pool, buffer);
 }
@@ -489,6 +496,7 @@ bool audio_i2s_connect_s8(audio_buffer_pool_t *producer) {
 static inline void audio_prepare_dma_transfer(uint index, bool trigger) {
     uint channel = shared_state.dma_channel[index];
     if (shared_state.muted) {
+        // Keep the I2S clocks running by repeatedly sending a zero word.
         shared_state.playing_buffer[index] = NULL;
         shared_state.last_dma_word_0 = 0;
         shared_state.last_dma_word_1 = 0;
@@ -526,6 +534,7 @@ static inline void audio_prepare_dma_transfer(uint index, bool trigger) {
                                   underrun_ramp, AUDIO_I2S_UNDERRUN_RAMP_FRAMES * 2u, trigger);
             return;
         }
+        // After the first ramp, continue sending silence until audio is ready.
         static uint32_t zero;
         channel_config_set_read_increment(&c, false);
         dma_channel_set_config(channel, &c, false);
@@ -550,7 +559,7 @@ static inline void audio_prepare_dma_transfer(uint index, bool trigger) {
                           ab->buffer->bytes, ab->sample_count * 2u, trigger);
 }
 
-// irq handler for DMA
+// Return the completed buffer and prepare the channel for its next turn.
 void __isr __time_critical_func(audio_i2s_dma_irq_handler)() {
 #if PICO_AUDIO_I2S_NOOP
     assert(false);

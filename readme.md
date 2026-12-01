@@ -2,7 +2,18 @@
 
 Pico Audio Pack向けのUSB DACファームウェアです。TinyUSBのUAC1でPCからPCM音声を受信し、PIOとDMAを使ってI²Sへ出力します。USB CDCシリアルポートから再生状態を診断できます。
 
+オリジナル実装をベースに、TinyUSBへの移行、Pico 2対応、USBフィードバックとPI水位制御、サンプルレート切替などを実装しています。
+
 [English version](README.en.md)
+
+## 主な特徴
+
+- TinyUSBベースのUSB Audio Class 1.0、Pico／Pico 2対応
+- 16bit／packed 24bitステレオPCM、最大96kHz対応
+- USBフィードバックとPI制御によるバッファー水位制御
+- サンプルレート・ビット深度の切替に対応
+- ストリーム開始・再開・レート切替時のフェードインと、DMAアンダーラン時のフェードアウト
+- USB CDC診断ログ
 
 ## 対応ハードウェアと形式
 
@@ -13,6 +24,21 @@ Pico Audio Pack向けのUSB DACファームウェアです。TinyUSBのUAC1でPC
 - I²S出力：左右各32bitスロット
 - Pico Audio Packのピン配置：DATA/GP9、BCLK/GP10、LRCLK/GP11
 - LUFAは使用せず、USBデバイス機能はTinyUSBで実装
+
+## 対応OSとテスト環境
+
+- Windows 11：26H2で動作確認済み。Foobar2000のWASAPIモードでは、音源とWindowsのサンプルレートを合わせてから再生してください。確認したASIO4ALL 2.22では、サンプルレートが異なっていても再生できました。
+- Android：UAC1に対応。Onkyo HF Playerで、Android標準ドライバー経由とHF Player USBドライバーの両方を実機確認済みです。
+
+テスト環境：
+
+| 項目 | 環境 |
+| --- | --- |
+| ハードウェア | Raspberry Pi Pico 2（RP2350）、Pico Audio Pack（PCM5100A）、Sony XQ-ES44 |
+| Windows | Windows 11 26H2、Foobar2000 v2.26.1（x64）、ASIO4ALL 2.22 |
+| Android | Android 16、Onkyo HF Player v2.15.2 |
+
+推奨ビルド環境はPico SDK v2.3.1、Toolchain 15_2_Rel1です。
 
 ## クロック設定
 
@@ -38,11 +64,13 @@ Pico Audio Pack向けのUSB DACファームウェアです。TinyUSBのUAC1でPC
 
 ## ビルド（PowerShell）
 
+現在のVS Codeの `build` 設定では、ビルドするとPico 2の通常版（XIP）が生成されます。ボードやRAM実行の設定はCMakeのビルドディレクトリごとに保持されるため、設定を変更した場合は生成物を確認してください。
+
 Pico SDK 2.3.1、CMake、Ninjaを使用します。PowerShellを開き、プロジェクトのルートフォルダーへ移動してから実行してください。PicoとPico 2は別々のビルドディレクトリにします。
 
 ```powershell
 # プロジェクトのフォルダーへ移動（実際の保存先に合わせてください）
-Set-Location "C:\Users\toshi\pico2-usb-audio-playground_VerFinal"
+Set-Location "C:\path\to\Pico12_UAC1_USB_Audio_DDC"
 
 # CMakeとNinjaが認識されることを確認
 cmake --version
@@ -61,17 +89,30 @@ cmake --build build-pico2 --target Pico2
 
 ### RAM実行版をビルドする場合
 
-標準版とは別のビルドフォルダーを使い、`PICO_COPY_TO_RAM=ON`を指定します。UF2はフラッシュから起動し、起動時にプログラムをSRAMへコピーして実行します。
+PowerShellでプロジェクトのルートフォルダーに移動し、`PICO_COPY_TO_RAM=ON`を指定してビルドします。以下の移動先は実際の保存先に合わせて変更してください。`-B`で指定したフォルダーにビルド結果が生成されるため、VS Codeの `build` フォルダーとは別になります。
+
+Pico（RP2040）：
 
 ```powershell
+Set-Location "C:\path\to\Pico12_UAC1_USB_Audio_DDC"
 cmake -S . -B build-pico1-ram -G Ninja -DPICO_BOARD=pico -DPICO_COPY_TO_RAM=ON
 cmake --build build-pico1-ram --target Pico1
+```
 
+Pico 2（RP2350）：
+
+```powershell
+Set-Location "C:\path\to\Pico12_UAC1_USB_Audio_DDC"
 cmake -S . -B build-pico2-ram -G Ninja -DPICO_BOARD=pico2 -DPICO_COPY_TO_RAM=ON
 cmake --build build-pico2-ram --target Pico2
 ```
 
-RAM実行版のUF2は `build-pico1-ram\Pico12_UAC1_USB_Audio_DDC_Pico1.uf2` と `build-pico2-ram\Pico12_UAC1_USB_Audio_DDC_Pico2.uf2` です。
+| ボード | プロジェクト内のRAM実行版UF2 |
+| --- | --- |
+| Pico | `build-pico1-ram\Pico12_UAC1_USB_Audio_DDC_Pico1.uf2` |
+| Pico 2 | `build-pico2-ram\Pico12_UAC1_USB_Audio_DDC_Pico2.uf2` |
+
+対象ボードのRAM実行版UF2をBOOTSELモードでコピーしてください。UF2はフラッシュから起動し、起動時にプログラムをSRAMへコピーして実行します。
 
 ## CDC診断ログ
 
@@ -89,9 +130,28 @@ Tera TermなどでUSB CDCポートを開くと、`AUDIO`行と状態遷移イベ
 
 ## 動作確認状況
 
-Windows 11とPico（RP2040）およびPico 2（RP2350）の実機で動作確認済みです。通常のXIP版に加えて、`PICO_COPY_TO_RAM=ON`で作成したRAM実行版も両ボードで起動・動作確認済みです。対応レート・ビット深度の切替と長時間再生を確認し、長時間再生中にポップノイズが発生しないことも確認しています。176/192MHzのクロック切替ログでは、各レート系統に対応したクロック値が記録されています。ホストや再生ソフトによる動作差は、環境ごとに確認してください。
+音切れの原因は現時点では特定できていません。コード上で原因となり得る箇所には対策を実施し、実験環境での動作確認ではポップノイズは検出されていません。今回の通常版96kHz／24bit再生試験でもポップ音は確認されませんでしたが、音切れの解消を確認したものではありません。
 
-上記は旧形式用リングの追加前の実機結果です。追加後は両ボードでRAM実行版をビルドし、ELFで `main` がSRAMに配置されることを確認しました。旧形式用リングは約54.6 KiBの静的RAMを使います。追加後のRAM実行版の実機起動、連続再生、切替時の欠落数は未確認です。
+以下の実機結果は、すべて**旧形式用リングの追加前**にWindows 11で確認したものです。
+
+| 項目 | 状態 |
+| --- | --- |
+| Pico（RP2040）／Pico 2（RP2350） | 両ボードで確認済み |
+| 通常のXIP版／RAM実行版 | 両ボードで起動・動作確認済み |
+| 44.1／48／88.2／96kHz、16bit／24bit | 対応レート・ビット深度の切替を確認済み |
+| 長時間再生 | 確認済み。再生中にポップノイズは検出されず |
+| 176／192MHzのクロック切替 | 各レート系統に対応する値をログで確認済み |
+
+旧形式用リング追加後のRAM実行版について、両ボードの実機ログを確認しています。
+
+| 項目 | 状態 |
+| --- | --- |
+| RAM実行版のビルド | 両ボードで成功。ELFで `main` のSRAM配置を確認済み |
+| Pico（RP2040） | 44.1／48／88.2／96kHz、16bit／24bitの切替を記録 |
+| Pico 2（RP2350） | 96kHz／24bitで約4分49秒の連続区間を記録 |
+| 切替時の欠落フレーム数 | 未確認 |
+
+ログでは切替前後や受信停止時にアンダーラン数の増加が見られます。ログだけでは音切れやポップノイズの有無は判定できません。旧形式用リングは約54.6 KiBの静的RAMを使います。ホストや再生ソフトによる動作差は、環境ごとに確認してください。
 
 ## ライセンスと改修履歴
 

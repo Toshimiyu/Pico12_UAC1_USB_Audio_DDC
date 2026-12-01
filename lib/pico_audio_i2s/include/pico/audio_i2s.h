@@ -132,19 +132,20 @@ typedef struct audio_i2s_config {
 const audio_format_t *audio_i2s_setup(const audio_format_t *intended_audio_format,
                                                const audio_i2s_config_t *config);
 
-/** Change the I2S sample clock without reinitializing the PIO/DMA engine. */
+/** Pause output as needed and update the system clock and I2S sample clock. */
 void audio_i2s_set_sample_rate(uint32_t sample_freq);
 /** Set the board-specific system clock before starting the Core1 I2S engine. */
 void audio_i2s_set_initial_sys_clock(uint32_t sample_freq);
 /** Service Core0 clock-control requests from the Core1 I2S owner loop. */
 void audio_i2s_core1_task(void);
 
-/** True when no queued or DMA-owned audio buffer remains. */
+/** True when no prepared or DMA-owned audio frames remain. */
 bool audio_i2s_is_idle(void);
-/** Discard prepared audio buffers when output has not started yet. */
+/** Discard prepared buffers; buffers already owned by DMA are not discarded. */
 void audio_i2s_discard_queued(void);
 // Number of audio frames queued in the I2S DMA and prepared-buffer pipeline.
 uint32_t audio_i2s_get_queued_frames(void);
+// Diagnostic counters for underrun blocks and DMA enable/disable operations.
 uint32_t audio_i2s_get_underrun_blocks(void);
 uint32_t audio_i2s_get_dma_enable_count(void);
 uint32_t audio_i2s_get_dma_disable_count(void);

@@ -56,7 +56,7 @@ typedef struct audio_format {
  */
 typedef struct audio_buffer_format {
     const audio_format_t *format;      ///< Audio format
-    uint16_t sample_stride;                 ///< Sample stride
+    uint16_t sample_stride;            ///< Bytes between consecutive audio frames
 } audio_buffer_format_t;
 
 /** \brief Audio buffer definition

@@ -11,6 +11,7 @@
 #include "tusb.h"
 #include "usb_descriptors.h"
 
+// Descriptor lengths and sample-rate bytes are derived from the shared settings.
 #define STR_AUDIO_PLAYBACK_FEATURE 5u
 #define STR_CONTACT 6u
 #define AUDIO_FEATURE_LEN (7u + 1u + AUDIO_PLAYBACK_CHANNELS)
@@ -30,6 +31,7 @@ static tusb_desc_device_t const device_descriptor = {
     .bNumConfigurations = 1,
 };
 
+// TinyUSB calls these callbacks when the host requests USB descriptors.
 uint8_t const *tud_descriptor_device_cb(void) { return (uint8_t const *)&device_descriptor; }
 
 // UAC1: alt 1 is stereo 16-bit PCM, alt 2 is stereo packed 24-bit PCM.
@@ -49,6 +51,7 @@ uint8_t const configuration_descriptor[] = {
         AUDIO_PLAYBACK_FEATURE_UNIT, 1, 1, 0,
         AUDIO10_FU_CONTROL_BM_VOLUME, AUDIO10_FU_CONTROL_BM_VOLUME, STR_AUDIO_PLAYBACK_FEATURE,
     9, 0x24, 0x03, 2, 0x01, 0x03, 0, AUDIO_PLAYBACK_FEATURE_UNIT, 0,
+    // Alternate setting 0 stops playback; settings 1 and 2 select PCM formats.
     9, TUSB_DESC_INTERFACE, ITF_AUDIO_STREAMING, 0, 0, TUSB_CLASS_AUDIO, AUDIO_SUBCLASS_STREAMING, 0, 0,
     9, TUSB_DESC_INTERFACE, ITF_AUDIO_STREAMING, 1, 2, TUSB_CLASS_AUDIO, AUDIO_SUBCLASS_STREAMING, 0, 0,
     7, 0x24, 0x01, 1, 1, 1, 0,
@@ -56,19 +59,21 @@ uint8_t const configuration_descriptor[] = {
     AUDIO_SAMPLE_RATES(AUDIO_RATE_BYTES)
     9, TUSB_DESC_ENDPOINT, AUDIO_OUT_EP, 0x05, U16_TO_U8S_LE(AUDIO_MAX_PACKET_BYTES), 1, 0, AUDIO_FB_EP,
     7, 0x25, 0x01, 0x01, 0, 0, 0,
-    9, TUSB_DESC_ENDPOINT, AUDIO_FB_EP, 0x11, 3, 0, 1, 0, 0,
+    9, TUSB_DESC_ENDPOINT, AUDIO_FB_EP, 0x11, 3, 0, 1, AUDIO_FB_REFRESH_EXP, 0,
     9, TUSB_DESC_INTERFACE, ITF_AUDIO_STREAMING, 2, 2, TUSB_CLASS_AUDIO, AUDIO_SUBCLASS_STREAMING, 0, 0,
     7, 0x24, 0x01, 1, 1, 1, 0,
     AUDIO_FORMAT_DESC_LEN, 0x24, 0x02, 1, AUDIO_PLAYBACK_CHANNELS, 3, 24, AUDIO_RATE_COUNT,
     AUDIO_SAMPLE_RATES(AUDIO_RATE_BYTES)
     9, TUSB_DESC_ENDPOINT, AUDIO_OUT_EP, 0x05, U16_TO_U8S_LE(AUDIO_MAX_PACKET_BYTES), 1, 0, AUDIO_FB_EP,
     7, 0x25, 0x01, 0x01, 0, 0, 0,
-    9, TUSB_DESC_ENDPOINT, AUDIO_FB_EP, 0x11, 3, 0, 1, 0, 0,
+    9, TUSB_DESC_ENDPOINT, AUDIO_FB_EP, 0x11, 3, 0, 1, AUDIO_FB_REFRESH_EXP, 0,
+    // The CDC interface exposes diagnostic messages as a serial port.
     TUD_CDC_DESCRIPTOR(ITF_CDC_CONTROL, 4, CDC_NOTIFY_EP, CDC_NOTIFY_PACKET_BYTES,
                        CDC_OUT_EP, CDC_IN_EP, CDC_DATA_PACKET_BYTES),
 };
 
 TU_VERIFY_STATIC(sizeof(configuration_descriptor) == CONFIG_TOTAL_LEN, "UAC1 configuration length mismatch");
+TU_VERIFY_STATIC(AUDIO_FB_REFRESH_EXP >= 1u && AUDIO_FB_REFRESH_EXP <= 9u, "UAC1 bRefresh out of range");
 uint8_t const *tud_descriptor_configuration_cb(uint8_t index) { (void)index; return configuration_descriptor; }
 
 uint16_t const *tud_descriptor_string_cb(uint8_t index, uint16_t langid) {
@@ -77,6 +82,7 @@ uint16_t const *tud_descriptor_string_cb(uint8_t index, uint16_t langid) {
     static const char *const strings[] = {"", MFG_NAME, DEVICE_NAME, USB_SERIAL_NUMBER, USB_CDC_NAME,
                                           [STR_AUDIO_PLAYBACK_FEATURE] = "PCM",
                                           [STR_CONTACT] = WEBSITE_ADDR};
+    // Index 0 lists supported language IDs; other indexes return UTF-16 strings.
     if (index == 0) { string[0] = (TUSB_DESC_STRING << 8) | 4; string[1] = 0x0409; return string; }
     if (index >= sizeof(strings) / sizeof(strings[0])) return NULL;
     const char *text = strings[index];

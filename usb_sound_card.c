@@ -20,6 +20,7 @@
 
 static volatile bool audio_core1_ready;
 
+// Core 1 owns the PIO state machine and DMA channels used for I2S output.
 static void audio_core1_init(void) {
     static audio_format_t format = {.format = AUDIO_BUFFER_FORMAT_PCM_S32, .sample_freq = AUDIO_DEFAULT_RATE, .channel_count = AUDIO_PLAYBACK_CHANNELS};
     audio_i2s_config_t config = {.data_pin = AUDIO_I2S_DATA_PIN, .clock_pin_base = AUDIO_I2S_CLOCK_PIN_BASE,
@@ -35,11 +36,13 @@ static void audio_core1_init(void) {
 
 static void audio_core1_entry(void) {
     audio_core1_init();
+    // Publish initialization before Core 0 starts using the I2S driver.
     __mem_fence_release();
     audio_core1_ready = true;
     __sev();
     while (true) {
         audio_i2s_core1_task();
+        // Sleep until an event, such as a rate-change request, wakes this core.
         __wfe();
     }
 }

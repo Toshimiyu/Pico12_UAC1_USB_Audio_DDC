@@ -16,7 +16,7 @@
 #define USB_PRODUCT_ID 0xfedd
 #define USB_DEVICE_VERSION 0x0204
 
-// String Desc.
+// Text returned to the host in USB string descriptors.
 #define MFG_NAME ("Toshimiyu")
 #define DEVICE_NAME ("Pico2 UAC12 USB DDC")
 #define WEBSITE_ADDR ("toshimi.yuze@gmail.com")
@@ -29,6 +29,9 @@
 #define AUDIO_PLAYBACK_CHANNELS 2u
 #define AUDIO_OUT_EP 0x01u
 #define AUDIO_FB_EP 0x81u
+// UAC1 bRefresh is log2 of the feedback update period in 1 ms USB frames.
+#define AUDIO_FB_REFRESH_EXP 1u
+#define AUDIO_FB_REFRESH_US (1000u << AUDIO_FB_REFRESH_EXP)
 #define ITF_CDC_CONTROL 2u
 #define CDC_NOTIFY_EP 0x84u
 #define CDC_NOTIFY_PACKET_BYTES 8u
@@ -45,7 +48,7 @@
 #define AUDIO_SAMPLE_RATES(entry) \
     entry(AUDIO_RATE_44K1) entry(AUDIO_RATE_48K) entry(AUDIO_RATE_88K2) entry(AUDIO_RATE_96K)
 
-// I2S hardware and clock settings.
+// I2S DATA uses one pin; the two clock pins start at CLOCK_PIN_BASE.
 #define AUDIO_I2S_DATA_PIN 9u
 #define AUDIO_I2S_CLOCK_PIN_BASE 10u
 #define AUDIO_I2S_DMA_CHANNEL 0u
@@ -66,6 +69,7 @@
 #endif
 
 // Playback buffering, volume, feedback and timing.
+// A frame contains one sample for each stereo channel.
 // Output level scale retained from the previous PCM-to-DAC path.
 #define DEFAULT_GAIN_RATIO (0.80f)
 
@@ -77,6 +81,7 @@
 #define AUDIO_POOL_BUFFERS 16u
 #define AUDIO_RING_CAPACITY_FRAMES (AUDIO_BUFFER_FRAMES * AUDIO_POOL_BUFFERS)
 #define AUDIO_RING_TARGET_FRAMES (AUDIO_RING_CAPACITY_FRAMES / 2u)
+// Fill the ring before unmuting, leaving room for later USB packets.
 #define AUDIO_RING_START_FRAMES ((AUDIO_RING_CAPACITY_FRAMES * 40u) / 100u)
 #define AUDIO_TRANSITION_BUFFER_FRAMES AUDIO_RING_CAPACITY_FRAMES
 #define AUDIO_FB_MAX_CORRECTION_HZ 500u
@@ -93,9 +98,8 @@
 #define AUDIO_TRANSITION_RAMP_FRAMES AUDIO_BUFFER_FRAMES
 #define AUDIO_MAX_PACKET_BYTES 582u
 #define AUDIO_NO_SIGNAL_TIMEOUT_US 500000u
-// Both boards now switch without a post-change wait. RP2040 keeps clk_sys
-// fixed, and RP2350's clock/divider update is completed synchronously before
-// this task reaches the settle check.
+// Both boards update the system clock and I2S divider synchronously, so the
+// audio task does not add a separate delay after the change.
 #define AUDIO_RATE_SETTLE_DELAY_US 0u
 #define AUDIO_USB_FIFO_PACKET_COUNT 48u
 // Size the old-format ring for a full USB FIFO of stereo 16-bit frames.
@@ -105,7 +109,8 @@
 #define AUDIO_OUTPUT_STOP_DELAY_US 250000u
 #define AUDIO_FB_SLEW_HZ_PER_MS 2u
 
-// TinyUSB device configuration.
+// TinyUSB device configuration: one audio function and one CDC serial port.
+// OPT_MCU_RP2040 selects TinyUSB's Raspberry Pi USB controller driver.
 #define CFG_TUSB_MCU OPT_MCU_RP2040
 #define CFG_TUSB_OS OPT_OS_PICO
 #define CFG_TUSB_DEBUG 0
@@ -129,6 +134,7 @@
 #define CFG_TUD_AUDIO_ENABLE_EP_IN 0
 #define CFG_TUD_AUDIO_ENABLE_FEEDBACK_EP 1
 #define CFG_TUD_AUDIO_FUNC_1_N_CHANNELS_RX AUDIO_PLAYBACK_CHANNELS
+// Allocate for the largest supported USB sample (packed 24-bit).
 #define CFG_TUD_AUDIO_FUNC_1_N_BYTES_PER_SAMPLE_RX 3
 #define CFG_TUD_AUDIO_FUNC_1_RESOLUTION_RX 24
 #define CFG_TUD_AUDIO_FUNC_1_EP_OUT_SZ_MAX AUDIO_MAX_PACKET_BYTES

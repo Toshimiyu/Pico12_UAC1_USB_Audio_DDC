@@ -15,14 +15,13 @@
 ; DMA supplies one 32-bit word for each channel slot.
 ;
 ; Data is output at 1 bit per clock. Use clock divider to adjust frequency.
-; Fractional divider will probably be needed to get correct bit clock period,
-; but for common syslck freqs this should still give a constant word select period.
+; A fractional divider may be needed to obtain the required bit clock period.
 ;
 ; One output pin is used for the data output.
 ; Two side-set pins are used. Two versions of the program are provided, so that
 ; the clock and word select pins can be in either order.
 
-; Send 16 bit words to the PIO for mono, 32 bit words for stereo
+; The application uses stereo 32-bit DMA words, one word per channel slot.
 
 .program audio_i2s
 .side_set 2
@@ -40,6 +39,7 @@ bitloop0:
     jmp x-- bitloop0  side 0b01
     out pins, 1       side 0b10
 public entry_point:
+    ; Begin with the counter set for the next 32-bit channel slot.
     set x, 30         side 0b11
 
 .program audio_i2s_swapped
@@ -67,6 +67,7 @@ static inline void audio_i2s_program_init(PIO pio, uint sm, uint offset, uint da
     
     sm_config_set_out_pins(&sm_config, data_pin, 1);
     sm_config_set_sideset_pins(&sm_config, clock_pin_base);
+    // Shift most-significant bit first and pull a new word after 32 bits.
     sm_config_set_out_shift(&sm_config, false, true, 32);
     sm_config_set_fifo_join(&sm_config, PIO_FIFO_JOIN_TX);
 
