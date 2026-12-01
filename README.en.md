@@ -32,7 +32,8 @@ The I²S PIO divider is updated when the sample rate changes. The Pico 2 build s
 - Playback starts at 40% fill (about 1638 frames). The PI controller targets 50% fill (2048 frames).
 - Buffer level is regulated by a proportional-integral (PI) controller. USB feedback compensates for the clock difference between the host and device.
 - Core 0 handles USB, PCM conversion, buffer-level control, and feedback. Core 1 handles I²S and DMA.
-- During a sample-rate change, the old stream is faded out and new-rate samples are staged separately while I²S is reconfigured. If a stream remains stopped, stale queued data is discarded and the buffer is refilled before playback resumes.
+- During a sample-rate change, the old playback queue drains before the I²S clock changes. Incoming PCM at the new rate is held in a 4,096-stereo-frame ring while it waits for the clock change.
+- When switching between 16-bit and 24-bit PCM, complete frames in the old USB format are recovered before the USB FIFO is cleared. A separate 6,984-stereo-frame ring can hold a full FIFO of 16-bit PCM when the ring is empty. Buffered PCM enters the playback queue ahead of later arrivals. If repeated switches fill this ring, some old-format frames still in the FIFO may be discarded.
 - PCM fade-in is applied at stream start/resume and during rate changes. On a DMA underrun, the last PCM value is briefly faded to digital silence.
 
 ## Build with PowerShell
@@ -89,6 +90,8 @@ Open the USB CDC serial port with a terminal such as Tera Term to see periodic `
 ## Validation status
 
 The firmware has been verified on physical Pico (RP2040) and Pico 2 (RP2350) boards with Windows 11. In addition to the standard XIP build, the `PICO_COPY_TO_RAM=ON` RAM-execution build has been started and verified on both boards. Supported format and sample-rate changes, extended playback, and pop-free playback during the extended test have been confirmed. Logs from the 176/192 MHz clock-switch profile show the expected clock for each sample-rate family. Behavior can vary by host and playback application, so validate on the intended setup.
+
+The hardware results above predate the addition of the old-format ring. With the ring enabled, RAM-execution builds succeeded for both boards, and their ELF files place `main` in SRAM. The old-format ring uses about 54.6 KiB of static RAM. Hardware startup, extended playback, and frame loss during switches remain unverified for these builds.
 
 ## License and modifications
 
