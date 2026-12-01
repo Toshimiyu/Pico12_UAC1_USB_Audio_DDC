@@ -72,15 +72,18 @@ The I²S PIO divider is updated when the sample rate changes. The Pico 2 build s
 
 Signal path overview:
 
-```mermaid
-flowchart LR
-    Host[USB host] --> UAC[TinyUSB UAC1]
-    UAC --> FIFO[USB FIFO / PCM processing]
-    FIFO --> Ring[DMA ring buffer]
-    Ring --> I2S[PIO I²S]
-    I2S --> DAC[I²S DAC]
-    Ring -. buffer level .-> PI[PI control]
-    PI -. USB feedback .-> Host
+```text
+USB host
+   ↓
+TinyUSB UAC1
+   ↓
+USB FIFO / PCM conversion
+   ↓
+DMA ring buffer ──(buffer level)──→ PI control ──(USB feedback)──→ USB host
+   ↓
+PIO I²S
+   ↓
+I²S DAC
 ```
 
 ## Build with PowerShell

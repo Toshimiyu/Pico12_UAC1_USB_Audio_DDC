@@ -72,15 +72,18 @@ Pico Audio Pack向けのUSB Audio Class 1.0 DAC/DDCファームウェアです�
 
 信号経路の概要：
 
-```mermaid
-flowchart LR
-    Host[USBホスト] --> UAC[TinyUSB UAC1]
-    UAC --> FIFO[USB FIFO / PCM処理]
-    FIFO --> Ring[DMAリングバッファー]
-    Ring --> I2S[PIO I²S]
-    I2S --> DAC[I²S DAC]
-    Ring -. 水位 .-> PI[PI制御]
-    PI -. USBフィードバック .-> Host
+```text
+USBホスト
+   ↓
+TinyUSB UAC1
+   ↓
+USB FIFO / PCM変換
+   ↓
+DMAリングバッファー ──(水位)──→ PI制御 ──(USBフィードバック)──→ USBホスト
+   ↓
+PIO I²S
+   ↓
+I²S DAC
 ```
 
 ## ビルド（PowerShell）
