@@ -11,18 +11,22 @@
 #include "tusb.h"
 #include "usb_descriptors.h"
 
-#define ITF_AUDIO_CONTROL 0u
-#define ITF_AUDIO_STREAMING 1u
-#define AUDIO_OUT_EP 0x01u
-#define AUDIO_FB_EP 0x81u
-#define CONFIG_TOTAL_LEN 253u
+#define STR_AUDIO_PLAYBACK_FEATURE 5u
+#define STR_CONTACT 6u
+#define AUDIO_FEATURE_LEN (7u + 1u + AUDIO_PLAYBACK_CHANNELS)
+#define AUDIO_CONTROL_TOTAL_LEN (30u + AUDIO_FEATURE_LEN)
+#define AUDIO_RATE_ENTRY(rate) + 1u
+#define AUDIO_RATE_COUNT (0u AUDIO_SAMPLE_RATES(AUDIO_RATE_ENTRY))
+#define AUDIO_RATE_BYTES(rate) U24_TO_U8S_LE(rate),
+#define AUDIO_FORMAT_DESC_LEN (8u + 3u * AUDIO_RATE_COUNT)
+#define CONFIG_TOTAL_LEN (213u + 2u * AUDIO_FORMAT_DESC_LEN + AUDIO_FEATURE_LEN)
 
 static tusb_desc_device_t const device_descriptor = {
     .bLength = sizeof(tusb_desc_device_t), .bDescriptorType = TUSB_DESC_DEVICE,
     .bcdUSB = 0x0200, .bDeviceClass = TUSB_CLASS_MISC,
     .bDeviceSubClass = MISC_SUBCLASS_COMMON, .bDeviceProtocol = MISC_PROTOCOL_IAD,
-    .bMaxPacketSize0 = CFG_TUD_ENDPOINT0_SIZE, .idVendor = 0x2e8a, .idProduct = 0xfedd,
-    .bcdDevice = 0x0204, .iManufacturer = 1, .iProduct = 2, .iSerialNumber = 3,
+    .bMaxPacketSize0 = CFG_TUD_ENDPOINT0_SIZE, .idVendor = USB_VENDOR_ID, .idProduct = USB_PRODUCT_ID,
+    .bcdDevice = USB_DEVICE_VERSION, .iManufacturer = 1, .iProduct = 2, .iSerialNumber = 3,
     .bNumConfigurations = 1,
 };
 
@@ -37,25 +41,31 @@ uint8_t const configuration_descriptor[] = {
     8, TUSB_DESC_INTERFACE_ASSOCIATION, ITF_AUDIO_CONTROL, 2,
        TUSB_CLASS_AUDIO, 0x00, 0x00, 0x00,
     9, TUSB_DESC_INTERFACE, ITF_AUDIO_CONTROL, 0, 0, TUSB_CLASS_AUDIO, AUDIO_SUBCLASS_CONTROL, 0, 0,
-    9, 0x24, 0x01, 0x00, 0x01, 30, 0, 1, ITF_AUDIO_STREAMING,
-    12, 0x24, 0x02, 1, 0x01, 0x01, 0, 2, 3, 0, 0, 0,
-    9, 0x24, 0x03, 2, 0x01, 0x03, 0, 1, 0,
+    9, 0x24, 0x01, 0x00, 0x01, AUDIO_CONTROL_TOTAL_LEN, 0, 1, ITF_AUDIO_STREAMING,
+    12, 0x24, 0x02, 1, 0x01, 0x01, 0, AUDIO_PLAYBACK_CHANNELS, 3, 0, 0, 0,
+    // ALSA uses iFeature as the mixer name prefix. Android's USB HAL
+    // accepts "PCM Playback Volume" and supplies one value per channel.
+    AUDIO_FEATURE_LEN, 0x24, AUDIO10_CS_AC_INTERFACE_FEATURE_UNIT,
+        AUDIO_PLAYBACK_FEATURE_UNIT, 1, 1, 0,
+        AUDIO10_FU_CONTROL_BM_VOLUME, AUDIO10_FU_CONTROL_BM_VOLUME, STR_AUDIO_PLAYBACK_FEATURE,
+    9, 0x24, 0x03, 2, 0x01, 0x03, 0, AUDIO_PLAYBACK_FEATURE_UNIT, 0,
     9, TUSB_DESC_INTERFACE, ITF_AUDIO_STREAMING, 0, 0, TUSB_CLASS_AUDIO, AUDIO_SUBCLASS_STREAMING, 0, 0,
     9, TUSB_DESC_INTERFACE, ITF_AUDIO_STREAMING, 1, 2, TUSB_CLASS_AUDIO, AUDIO_SUBCLASS_STREAMING, 0, 0,
     7, 0x24, 0x01, 1, 1, 1, 0,
-    20, 0x24, 0x02, 1, 2, 2, 16, 4,
-    0x44, 0xac, 0x00, 0x80, 0xbb, 0x00, 0x88, 0x58, 0x01, 0x00, 0x77, 0x01,
-    9, TUSB_DESC_ENDPOINT, AUDIO_OUT_EP, 0x05, 0x46, 0x02, 1, 0, AUDIO_FB_EP,
+    AUDIO_FORMAT_DESC_LEN, 0x24, 0x02, 1, AUDIO_PLAYBACK_CHANNELS, 2, 16, AUDIO_RATE_COUNT,
+    AUDIO_SAMPLE_RATES(AUDIO_RATE_BYTES)
+    9, TUSB_DESC_ENDPOINT, AUDIO_OUT_EP, 0x05, U16_TO_U8S_LE(AUDIO_MAX_PACKET_BYTES), 1, 0, AUDIO_FB_EP,
     7, 0x25, 0x01, 0x01, 0, 0, 0,
     9, TUSB_DESC_ENDPOINT, AUDIO_FB_EP, 0x11, 3, 0, 1, 0, 0,
     9, TUSB_DESC_INTERFACE, ITF_AUDIO_STREAMING, 2, 2, TUSB_CLASS_AUDIO, AUDIO_SUBCLASS_STREAMING, 0, 0,
     7, 0x24, 0x01, 1, 1, 1, 0,
-    20, 0x24, 0x02, 1, 2, 3, 24, 4,
-    0x44, 0xac, 0x00, 0x80, 0xbb, 0x00, 0x88, 0x58, 0x01, 0x00, 0x77, 0x01,
-    9, TUSB_DESC_ENDPOINT, AUDIO_OUT_EP, 0x05, 0x46, 0x02, 1, 0, AUDIO_FB_EP,
+    AUDIO_FORMAT_DESC_LEN, 0x24, 0x02, 1, AUDIO_PLAYBACK_CHANNELS, 3, 24, AUDIO_RATE_COUNT,
+    AUDIO_SAMPLE_RATES(AUDIO_RATE_BYTES)
+    9, TUSB_DESC_ENDPOINT, AUDIO_OUT_EP, 0x05, U16_TO_U8S_LE(AUDIO_MAX_PACKET_BYTES), 1, 0, AUDIO_FB_EP,
     7, 0x25, 0x01, 0x01, 0, 0, 0,
     9, TUSB_DESC_ENDPOINT, AUDIO_FB_EP, 0x11, 3, 0, 1, 0, 0,
-    TUD_CDC_DESCRIPTOR(2, 4, 0x84, 8, 0x02, 0x83, 64),
+    TUD_CDC_DESCRIPTOR(ITF_CDC_CONTROL, 4, CDC_NOTIFY_EP, CDC_NOTIFY_PACKET_BYTES,
+                       CDC_OUT_EP, CDC_IN_EP, CDC_DATA_PACKET_BYTES),
 };
 
 TU_VERIFY_STATIC(sizeof(configuration_descriptor) == CONFIG_TOTAL_LEN, "UAC1 configuration length mismatch");
@@ -64,7 +74,9 @@ uint8_t const *tud_descriptor_configuration_cb(uint8_t index) { (void)index; ret
 uint16_t const *tud_descriptor_string_cb(uint8_t index, uint16_t langid) {
     (void)langid;
     static uint16_t string[32];
-    static const char *const strings[] = {"", "Raspberry Pi", "Pico Audio Pack UAC1+CDC", "PICOAUDIO0001", "Audio Diagnostics CDC"};
+    static const char *const strings[] = {"", MFG_NAME, DEVICE_NAME, USB_SERIAL_NUMBER, USB_CDC_NAME,
+                                          [STR_AUDIO_PLAYBACK_FEATURE] = "PCM",
+                                          [STR_CONTACT] = WEBSITE_ADDR};
     if (index == 0) { string[0] = (TUSB_DESC_STRING << 8) | 4; string[1] = 0x0409; return string; }
     if (index >= sizeof(strings) / sizeof(strings[0])) return NULL;
     const char *text = strings[index];

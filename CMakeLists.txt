@@ -15,16 +15,17 @@ else()
     set(USERHOME $ENV{HOME})
 endif()
 set(sdkVersion 2.3.1)
-set(toolchainVersion 14_2_Rel1)
+set(toolchainVersion 15_2_Rel1)
 set(picotoolVersion 2.3.1)
 set(picoVscode ${USERHOME}/.pico-sdk/cmake/pico-vscode.cmake)
-if(EXISTS ${picoVscode})
+if (EXISTS ${picoVscode})
     include(${picoVscode})
 endif()
 # ====================================================================================
 
 cmake_minimum_required(VERSION 3.13)
-set(PICO_BOARD pico2 CACHE STRING "Board type: pico (RP2040) or pico2 (RP2350)")
+# Keep the declaration in the format recognized by the Raspberry Pi Pico VS Code extension.
+set(PICO_BOARD pico2 CACHE STRING "Board type")
 include(pico_sdk_import.cmake)
 
 project(Pico12_UAC1_USB_Audio_DDC C CXX ASM)

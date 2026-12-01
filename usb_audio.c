@@ -11,47 +11,30 @@
 #include "tusb.h"
 #include "tusb_config.h"
 #include "usb_audio.h"
+#include "Common.h"
 #include "pico/audio_i2s.h"
 #include "pico/stdlib.h"
 #include "hardware/clocks.h"
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
-#define AUDIO_RATE_COUNT 4u
-#define AUDIO_BUFFER_FRAMES 256u
-#define AUDIO_POOL_BUFFERS 16u
-#define AUDIO_RING_CAPACITY_FRAMES (AUDIO_BUFFER_FRAMES * AUDIO_POOL_BUFFERS)
-#define AUDIO_RING_TARGET_FRAMES (AUDIO_RING_CAPACITY_FRAMES / 2u)
-#define AUDIO_RING_START_FRAMES ((AUDIO_RING_CAPACITY_FRAMES * 40u) / 100u)
-#define AUDIO_TRANSITION_BUFFER_FRAMES AUDIO_RING_CAPACITY_FRAMES
-#define AUDIO_FB_MAX_CORRECTION_HZ 500u
-#define AUDIO_FB_PI_KP_Q16 32768LL // 0.50 Hz per frame, Q16
-#define AUDIO_FB_PI_KI_DENOMINATOR 16000000LL // 0.0625 Hz/(frame*s), dt in us
-#define AUDIO_FB_LEVEL_TAU_US 64000u
-#define AUDIO_FB_BASE_LIMIT_PPM 100u
-#define AUDIO_FB_BOOST_START_FRAMES 128u
-#define AUDIO_FB_BOOST_FULL_FRAMES 512u
-#define AUDIO_FB_BOOST_MAX_PPM 12000u
-#define AUDIO_FB_TRANSIENT_DURATION_US 1000000u
-// Use a 256-frame linear PCM ramp (about 2.7 ms at 96 kHz, 5.8 ms at 44.1 kHz)
-// at stream edges. The ramp is applied before the PCM enters the I2S queue.
-#define AUDIO_TRANSITION_RAMP_FRAMES AUDIO_BUFFER_FRAMES
-#define AUDIO_MAX_PACKET_BYTES 582u
-#define AUDIO_NO_SIGNAL_TIMEOUT_US 500000u
-// Both boards now switch without a post-change wait. RP2040 keeps clk_sys
-// fixed, and RP2350's clock/divider update is completed synchronously before
-// this task reaches the settle check.
-#define AUDIO_RATE_SETTLE_DELAY_US 0u
+#define AUDIO_GAIN_UNITY (1u << 30)
+#define AUDIO_DEFAULT_GAIN_Q30 ((uint32_t)(DEFAULT_GAIN_RATIO * AUDIO_GAIN_UNITY))
 
 audio_buffer_pool_t *producer_pool;
-static audio_format_t stream_format = {.format = AUDIO_BUFFER_FORMAT_PCM_S32, .sample_freq = 48000u, .channel_count = 2};
+static audio_format_t stream_format = {.format = AUDIO_BUFFER_FORMAT_PCM_S32, .sample_freq = AUDIO_DEFAULT_RATE, .channel_count = AUDIO_PLAYBACK_CHANNELS};
 
-static const uint32_t supported_rates[AUDIO_RATE_COUNT] = {44100u, 48000u, 88200u, 96000u};
-static uint32_t active_rate = 48000u;
+#define AUDIO_RATE_HZ(rate) rate,
+static const uint32_t supported_rates[] = {AUDIO_SAMPLE_RATES(AUDIO_RATE_HZ)};
+#undef AUDIO_RATE_HZ
+static uint32_t active_rate = AUDIO_DEFAULT_RATE;
 static uint32_t pending_rate;
 static uint8_t active_resolution = 16u;
 static uint8_t active_alt;
 static bool streaming;
+static int16_t playback_volume[AUDIO_PLAYBACK_CHANNELS];
+static uint32_t playback_gain[AUDIO_PLAYBACK_CHANNELS] = {AUDIO_DEFAULT_GAIN_Q30, AUDIO_DEFAULT_GAIN_Q30};
 static volatile bool i2s_output_started;
 static volatile bool feedback_initialized;
 static volatile uint32_t feedback_applied_q16;
@@ -75,7 +58,6 @@ typedef struct {
     uint32_t value;
     uint32_t aux;
 } audio_diag_event_t;
-#define AUDIO_DIAG_EVENT_CAPACITY 32u
 enum {
     AUDIO_DIAG_SET_CUR = 1,
     AUDIO_DIAG_ALT_CLOSE,
@@ -230,7 +212,7 @@ static bool buffer_available_with_reserve(void) {
 }
 
 static bool supported_rate(uint32_t rate) {
-    for (uint i = 0; i < AUDIO_RATE_COUNT; ++i) if (supported_rates[i] == rate) return true;
+    for (uint i = 0; i < TU_ARRAY_SIZE(supported_rates); ++i) if (supported_rates[i] == rate) return true;
     return false;
 }
 
@@ -254,6 +236,11 @@ static void flush_staging_buffer(void) {
     give_audio_buffer(producer_pool, buffer);
 }
 
+static int32_t apply_playback_gain(int32_t sample, uint32_t gain) {
+    if (gain == AUDIO_GAIN_UNITY) return sample;
+    return (int32_t)(((int64_t)sample * gain) / AUDIO_GAIN_UNITY);
+}
+
 static bool queue_i2s_frame(int32_t left, int32_t right) {
     if (!staging_buffer) {
         if (!buffer_available_with_reserve()) return false;
@@ -261,6 +248,9 @@ static bool queue_i2s_frame(int32_t left, int32_t right) {
         if (!staging_buffer) return false;
         staging_frames = 0;
     }
+
+    left = apply_playback_gain(left, playback_gain[0]);
+    right = apply_playback_gain(right, playback_gain[1]);
 
     if (fade_frames) {
         uint32_t gain = AUDIO_TRANSITION_RAMP_FRAMES - fade_frames + 1u;
@@ -357,7 +347,7 @@ static void begin_rate_transition(void) {
 
 bool tud_audio_set_itf_cb(uint8_t rhport, tusb_control_request_t const *request) {
     (void)rhport;
-    if ((uint8_t)request->wIndex == 1u) {
+    if ((uint8_t)request->wIndex == ITF_AUDIO_STREAMING) {
         __atomic_fetch_add(&host_alt_set_count, 1u, __ATOMIC_RELAXED);
         uint8_t alt = (uint8_t)request->wValue;
         record_audio_diag_event(AUDIO_DIAG_ALT_SET, alt, 0u);
@@ -377,7 +367,7 @@ bool tud_audio_set_itf_cb(uint8_t rhport, tusb_control_request_t const *request)
             output_stop_pending = false;
         } else if (previous_alt != 0) {
             output_stop_pending = true;
-            output_stop_deadline_us = time_us_64() + 250000u;
+            output_stop_deadline_us = time_us_64() + AUDIO_OUTPUT_STOP_DELAY_US;
         }
         active_resolution = (alt == 2u) ? 24u : 16u;
         reset_rate_diagnostics_window();
@@ -395,11 +385,11 @@ bool tud_audio_set_itf_cb(uint8_t rhport, tusb_control_request_t const *request)
 
 bool tud_audio_set_itf_close_ep_cb(uint8_t rhport, tusb_control_request_t const *request) {
     (void)rhport;
-    if ((uint8_t)request->wIndex == 1u) {
+    if ((uint8_t)request->wIndex == ITF_AUDIO_STREAMING) {
         __atomic_fetch_add(&host_alt_close_count, 1u, __ATOMIC_RELAXED);
         record_audio_diag_event(AUDIO_DIAG_ALT_CLOSE, (uint8_t)request->wValue, 0u);
     }
-    if ((uint8_t)request->wIndex == 1u && (uint8_t)request->wValue == 0u) {
+    if ((uint8_t)request->wIndex == ITF_AUDIO_STREAMING && (uint8_t)request->wValue == 0u) {
         streaming = false;
         tud_audio_clear_ep_out_ff();
         if (rate_change_request_pending) rate_change_old_bytes_remaining = 0;
@@ -407,9 +397,45 @@ bool tud_audio_set_itf_close_ep_cb(uint8_t rhport, tusb_control_request_t const 
     return true;
 }
 
+static bool is_playback_volume_request(tusb_control_request_t const *request) {
+    uint8_t channel = (uint8_t)request->wValue;
+    return request->wIndex == ((AUDIO_PLAYBACK_FEATURE_UNIT << 8) | ITF_AUDIO_CONTROL)
+        && (request->wValue >> 8) == AUDIO10_FU_CTRL_VOLUME
+        && channel >= 1u && channel <= AUDIO_PLAYBACK_CHANNELS && request->wLength == 2u;
+}
+
+bool tud_audio_set_req_entity_cb(uint8_t rhport, tusb_control_request_t const *request, uint8_t *buffer) {
+    (void)rhport;
+    if (!is_playback_volume_request(request) || request->bRequest != AUDIO10_CS_REQ_SET_CUR) return false;
+
+    uint8_t channel_index = (uint8_t)request->wValue - 1u;
+    int16_t volume = (int16_t)((uint16_t)buffer[0] | ((uint16_t)buffer[1] << 8));
+    if (volume != INT16_MIN && (volume < AUDIO_VOLUME_MIN || volume > AUDIO_VOLUME_MAX)) return false;
+
+    playback_volume[channel_index] = volume;
+    playback_gain[channel_index] = volume == INT16_MIN ? 0u
+        : (uint32_t)(powf(10.0f, (float)volume / (20.0f * 256.0f)) * AUDIO_DEFAULT_GAIN_Q30);
+    return true;
+}
+
+bool tud_audio_get_req_entity_cb(uint8_t rhport, tusb_control_request_t const *request) {
+    if (!is_playback_volume_request(request)) return false;
+
+    uint16_t value;
+    switch (request->bRequest) {
+        case AUDIO10_CS_REQ_GET_CUR: value = (uint16_t)playback_volume[(uint8_t)request->wValue - 1u]; break;
+        case AUDIO10_CS_REQ_GET_MIN: value = (uint16_t)AUDIO_VOLUME_MIN; break;
+        case AUDIO10_CS_REQ_GET_MAX: value = AUDIO_VOLUME_MAX; break;
+        case AUDIO10_CS_REQ_GET_RES: value = AUDIO_VOLUME_RES; break;
+        default: return false;
+    }
+    uint8_t response[] = {(uint8_t)value, (uint8_t)(value >> 8)};
+    return tud_audio_buffer_and_schedule_control_xfer(rhport, request, response, sizeof(response));
+}
+
 bool tud_audio_set_req_ep_cb(uint8_t rhport, tusb_control_request_t const *request, uint8_t *buffer) {
     (void)rhport;
-    if (((uint8_t)request->wIndex & 0x0fu) != 0x01u || (uint8_t)(request->wValue >> 8) != 1u || request->wLength != 3u) return false;
+    if (((uint8_t)request->wIndex & 0x0fu) != AUDIO_OUT_EP || (uint8_t)(request->wValue >> 8) != 1u || request->wLength != 3u) return false;
     if (request->bRequest != 0x01u) return false; // SET_CUR
     uint32_t rate = (uint32_t)buffer[0] | ((uint32_t)buffer[1] << 8) | ((uint32_t)buffer[2] << 16);
     if (!supported_rate(rate)) return false;
@@ -421,7 +447,7 @@ bool tud_audio_set_req_ep_cb(uint8_t rhport, tusb_control_request_t const *reque
 }
 
 bool tud_audio_get_req_ep_cb(uint8_t rhport, tusb_control_request_t const *request) {
-    if (((uint8_t)request->wIndex & 0x0fu) != 0x01u || (uint8_t)(request->wValue >> 8) != 1u) return false;
+    if (((uint8_t)request->wIndex & 0x0fu) != AUDIO_OUT_EP || (uint8_t)(request->wValue >> 8) != 1u) return false;
     if (request->bRequest != 0x81u) return false; // GET_CUR
     uint32_t reported_rate = (rate_change_request_pending || rate_change_pending) ? pending_rate : active_rate;
     uint8_t rate[3] = {(uint8_t)reported_rate, (uint8_t)(reported_rate >> 8), (uint8_t)(reported_rate >> 16)};
@@ -601,7 +627,7 @@ static void update_feedback_controller(void) {
 
     // Slew-limit feedback to 2 Hz per 1 ms update to avoid an audible wobble
     // as the ring re-centres after a stream/rate switch.
-    const int64_t slew_limit_q16 = ((int64_t)2 << 16u) / 1000u;
+    const int64_t slew_limit_q16 = ((int64_t)AUDIO_FB_SLEW_HZ_PER_MS << 16u) / 1000u;
     int64_t applied = feedback_applied_q16 ? feedback_applied_q16 : nominal;
     if (desired > applied + slew_limit_q16) desired = applied + slew_limit_q16;
     if (desired < applied - slew_limit_q16) desired = applied - slew_limit_q16;

@@ -16,7 +16,7 @@
 #include "hardware/vreg.h"
 #include "pico/time.h"
 
-#define AUDIO_I2S_UNDERRUN_RAMP_FRAMES 64u
+#include "Common.h"
 
 CU_REGISTER_DEBUG_PINS(audio_timing)
 
@@ -33,16 +33,6 @@ CU_REGISTER_DEBUG_PINS(audio_timing)
 #define audio_pio __CONCAT(pio, PICO_AUDIO_I2S_PIO)
 #define GPIO_FUNC_PIOx __CONCAT(GPIO_FUNC_PIO, PICO_AUDIO_I2S_PIO)
 #define DREQ_PIOx_TX0 __CONCAT(__CONCAT(DREQ_PIO, PICO_AUDIO_I2S_PIO), _TX0)
-
-#if defined(PICO_RP2350A) || defined(PICO_RP2350B)
-#define SYS_CLOCK_KHZ_44K1_88K2 330000u
-#define SYS_CLOCK_KHZ_48K 360000u
-#define V_CORE_HI VREG_VOLTAGE_1_25
-#else
-#define SYS_CLOCK_KHZ_RP2040_44K1 176000u
-#define SYS_CLOCK_KHZ_RP2040_48K 192000u
-#define V_CORE_HI VREG_VOLTAGE_1_15
-#endif
 
 struct {
     audio_buffer_t *playing_buffer[2];
@@ -172,12 +162,12 @@ uint32_t audio_i2s_get_dma_disable_count(void) {
 static uint32_t select_i2s_sys_clock(uint32_t sample_freq) {
 #if defined(PICO_RP2350A) || defined(PICO_RP2350B)
     uint32_t candidate_khz =
-        (sample_freq == 44100u || sample_freq == 88200u)
+        (sample_freq == AUDIO_RATE_44K1 || sample_freq == AUDIO_RATE_88K2)
             ? SYS_CLOCK_KHZ_44K1_88K2
             : SYS_CLOCK_KHZ_48K;
 #else
     uint32_t candidate_khz =
-        (sample_freq == 44100u || sample_freq == 88200u)
+        (sample_freq == AUDIO_RATE_44K1 || sample_freq == AUDIO_RATE_88K2)
             ? SYS_CLOCK_KHZ_RP2040_44K1
             : SYS_CLOCK_KHZ_RP2040_48K;
 #endif
@@ -214,10 +204,10 @@ static uint32_t select_i2s_sys_clock(uint32_t sample_freq) {
 }
 
 void audio_i2s_set_initial_sys_clock(uint32_t sample_freq) {
-    if (sample_freq == 44100u || sample_freq == 48000u || sample_freq == 88200u || sample_freq == 96000u) {
+    if (sample_freq == AUDIO_RATE_44K1 || sample_freq == AUDIO_RATE_48K || sample_freq == AUDIO_RATE_88K2 || sample_freq == AUDIO_RATE_96K) {
         // Program the board-specific voltage once before starting Core1.
         vreg_set_voltage(V_CORE_HI);
-        sleep_us(1000);
+        sleep_us(AUDIO_I2S_VREG_SETTLE_US);
         select_i2s_sys_clock(sample_freq);
     }
 }
@@ -265,7 +255,7 @@ void audio_i2s_core1_task(void) {
 }
 
 void audio_i2s_set_sample_rate(uint32_t sample_freq) {
-    if (sample_freq == 44100 || sample_freq == 48000 || sample_freq == 88200 || sample_freq == 96000) {
+    if (sample_freq == AUDIO_RATE_44K1 || sample_freq == AUDIO_RATE_48K || sample_freq == AUDIO_RATE_88K2 || sample_freq == AUDIO_RATE_96K) {
         // Core0 owns clock changes; Core1 owns I2S, its PIO state machine and
         // DMA. Pause Core1 at its service loop before touching shared hardware.
         bool remote_owner = shared_state.owner_core != get_core_num();

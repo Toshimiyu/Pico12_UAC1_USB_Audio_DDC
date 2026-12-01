@@ -92,6 +92,14 @@ The firmware has been verified on physical Pico (RP2040) and Pico 2 (RP2350) boa
 
 ## License and modifications
 
-This project is distributed under the BSD 3-Clause License. See the source files for original and modification copyright notices.
+This project is distributed under the BSD 3-Clause License. 
+
+BSD 3-Clause License
+
+Original work:
+Copyright (c) 2026, BesucherPrime
+
+Modifications:
+Copyright (c) 2026, Toshimiyu
 
 Major changes include the migration from LUFA to TinyUSB, UAC1 support, Pico/Pico 2 support, 16/24-bit audio up to 96 kHz, PI buffer-level control, USB feedback control, PCM fades during rate changes, and I²S stream-state recovery.

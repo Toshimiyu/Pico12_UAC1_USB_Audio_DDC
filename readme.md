@@ -92,6 +92,14 @@ Windows 11とPico（RP2040）およびPico 2（RP2350）の実機で動作確認
 
 ## ライセンスと改修履歴
 
-本プロジェクトはBSD 3-Clause Licenseに基づきます。元の著作権表示と改修者表示はソースコードを参照してください。
+本プロジェクトはBSD 3-Clause Licenseに基づきます。
+
+BSD 3-Clause License
+
+Original work:
+Copyright (c) 2026, BesucherPrime
+
+Modifications:
+Copyright (c) 2026, Toshimiyu
 
 主な改修：LUFAからTinyUSBへの移行、UAC1化、Pico/Pico 2対応、16/24bitと最大96kHz対応、PI水位制御、フィードバック制御、レート切替時のPCMフェードおよびI²S状態回復。

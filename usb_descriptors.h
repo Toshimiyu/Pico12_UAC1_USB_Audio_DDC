@@ -10,5 +10,5 @@
 
 #ifndef USB_DESCRIPTORS_H
 #define USB_DESCRIPTORS_H
-#include <stdint.h>
+#include "Common.h"
 #endif
