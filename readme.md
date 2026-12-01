@@ -1,6 +1,8 @@
 # Pico12_UAC1_USB_Audio_DDC
 
-Pico Audio Pack向けのUSB DACファームウェアです。TinyUSBのUAC1でPCからPCM音声を受信し、PIOとDMAを使ってI²Sへ出力します。USB CDCシリアルポートから再生状態を診断できます。
+Pico（RP2040）/ Pico 2（RP2350）向けUSB→I²S DDC。TinyUSB UAC1（16/24bit・44.1〜96kHz）、Pico Audio Pack、PIO+DMA、PI水位制御、USB Feedback制御、CDC診断ログ対応。
+
+Pico Audio Pack向けのUSB Audio Class 1.0 DAC/DDCファームウェアです。TinyUSBのUAC1でPCからPCM音声を受信し、PIOとDMAを使ってI²Sへ出力します。USB CDCシリアルポートから再生状態を診断できます。
 
 オリジナル実装をベースに、TinyUSBへの移行、Pico 2対応、USBフィードバックとPI水位制御、サンプルレート切替などを実装しています。
 

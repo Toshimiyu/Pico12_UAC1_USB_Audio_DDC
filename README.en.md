@@ -1,6 +1,8 @@
 # Pico12_UAC1_USB_Audio_DDC
 
-A USB DAC firmware for Pico Audio Pack. It receives PCM audio from a host using TinyUSB's USB Audio Class 1.0 (UAC1) support and outputs I²S through PIO and DMA. Playback diagnostics are available over a USB CDC serial port.
+USB-to-I²S DDC for Pico (RP2040) and Pico 2 (RP2350). TinyUSB UAC1 (16/24-bit, 44.1–96kHz), Pico Audio Pack, PIO+DMA, PI buffer control, USB feedback and CDC diagnostics.
+
+USB Audio Class 1.0 DAC/DDC firmware for Pico Audio Pack. It receives PCM audio from a host using TinyUSB's USB Audio Class 1.0 (UAC1) support and outputs I²S through PIO and DMA. Playback diagnostics are available over a USB CDC serial port.
 
 Based on the original implementation, this project adds a migration to TinyUSB, Pico 2 support, USB feedback and PI buffer-level control, sample-rate switching, and more.
 
