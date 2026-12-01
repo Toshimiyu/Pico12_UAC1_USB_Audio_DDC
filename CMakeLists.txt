@@ -37,7 +37,7 @@ if(PICO_BOARD STREQUAL "pico2" AND TARGET bs2_default)
     target_compile_definitions(bs2_default PRIVATE PICO_FLASH_SPI_CLKDIV=3)
 endif()
 
-# Each board has its own target and UF2 name.
+# Each board has its own build target.
 if(PICO_BOARD STREQUAL "pico")
     set(FIRMWARE_NAME Pico1)
 elseif(PICO_BOARD STREQUAL "pico2")
@@ -88,7 +88,11 @@ target_link_libraries(${FIRMWARE_NAME} PRIVATE
 pico_enable_stdio_uart(${FIRMWARE_NAME} 1)
 pico_enable_stdio_usb(${FIRMWARE_NAME} 0)
 # The diagnostic USB CDC interface is provided by TinyUSB, not stdio USB.
+set(FIRMWARE_VARIANT N)
+if(PICO_COPY_TO_RAM OR PICO_DEFAULT_BINARY_TYPE STREQUAL "copy_to_ram")
+    set(FIRMWARE_VARIANT R)
+endif()
 set_target_properties(${FIRMWARE_NAME} PROPERTIES
-    OUTPUT_NAME "Pico12_UAC1_USB_Audio_DDC_${FIRMWARE_NAME}"
+    OUTPUT_NAME "Pico12_UAC1_USB_Audio_DDC_${FIRMWARE_NAME}_${FIRMWARE_VARIANT}"
 )
 pico_add_extra_outputs(${FIRMWARE_NAME})

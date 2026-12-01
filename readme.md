@@ -87,7 +87,7 @@ cmake -S . -B build-pico2 -G Ninja -DPICO_BOARD=pico2
 cmake --build build-pico2 --target Pico2
 ```
 
-生成されるUF2は `build-pico1\Pico12_UAC1_USB_Audio_DDC_Pico1.uf2` と `build-pico2\Pico12_UAC1_USB_Audio_DDC_Pico2.uf2` です。対象ボードをBOOTSELモードで接続し、対応するUF2をコピーしてください。`ninja` が認識されない場合は、Ninjaの実行ファイルがあるフォルダーをPATHへ追加してからPowerShellを開き直してください。
+生成されるUF2は `build-pico1\Pico12_UAC1_USB_Audio_DDC_Pico1_N.uf2` と `build-pico2\Pico12_UAC1_USB_Audio_DDC_Pico2_N.uf2` です。対象ボードをBOOTSELモードで接続し、対応するUF2をコピーしてください。`ninja` が認識されない場合は、Ninjaの実行ファイルがあるフォルダーをPATHへ追加してからPowerShellを開き直してください。
 
 ### RAM実行版をビルドする場合
 
@@ -111,8 +111,8 @@ cmake --build build-pico2-ram --target Pico2
 
 | ボード | プロジェクト内のRAM実行版UF2 |
 | --- | --- |
-| Pico | `build-pico1-ram\Pico12_UAC1_USB_Audio_DDC_Pico1.uf2` |
-| Pico 2 | `build-pico2-ram\Pico12_UAC1_USB_Audio_DDC_Pico2.uf2` |
+| Pico | `build-pico1-ram\Pico12_UAC1_USB_Audio_DDC_Pico1_R.uf2` |
+| Pico 2 | `build-pico2-ram\Pico12_UAC1_USB_Audio_DDC_Pico2_R.uf2` |
 
 対象ボードのRAM実行版UF2をBOOTSELモードでコピーしてください。UF2はフラッシュから起動し、起動時にプログラムをSRAMへコピーして実行します。
 

@@ -87,7 +87,7 @@ cmake -S . -B build-pico2 -G Ninja -DPICO_BOARD=pico2
 cmake --build build-pico2 --target Pico2
 ```
 
-The UF2 files are `build-pico1\Pico12_UAC1_USB_Audio_DDC_Pico1.uf2` and `build-pico2\Pico12_UAC1_USB_Audio_DDC_Pico2.uf2`. Connect the target board in BOOTSEL mode and copy the matching UF2 file to it. If PowerShell cannot find `ninja`, add the folder containing `ninja.exe` to PATH and reopen PowerShell.
+The UF2 files are `build-pico1\Pico12_UAC1_USB_Audio_DDC_Pico1_N.uf2` and `build-pico2\Pico12_UAC1_USB_Audio_DDC_Pico2_N.uf2`. Connect the target board in BOOTSEL mode and copy the matching UF2 file to it. If PowerShell cannot find `ninja`, add the folder containing `ninja.exe` to PATH and reopen PowerShell.
 
 ### Build RAM-execution versions
 
@@ -111,8 +111,8 @@ cmake --build build-pico2-ram --target Pico2
 
 | Board | RAM-execution UF2 within the project |
 | --- | --- |
-| Pico | `build-pico1-ram\Pico12_UAC1_USB_Audio_DDC_Pico1.uf2` |
-| Pico 2 | `build-pico2-ram\Pico12_UAC1_USB_Audio_DDC_Pico2.uf2` |
+| Pico | `build-pico1-ram\Pico12_UAC1_USB_Audio_DDC_Pico1_R.uf2` |
+| Pico 2 | `build-pico2-ram\Pico12_UAC1_USB_Audio_DDC_Pico2_R.uf2` |
 
 Connect the target board in BOOTSEL mode and copy its RAM-execution UF2 file. The UF2 boots from flash, then copies the program into SRAM at startup for execution.
 
