@@ -98,6 +98,9 @@
 // this task reaches the settle check.
 #define AUDIO_RATE_SETTLE_DELAY_US 0u
 #define AUDIO_USB_FIFO_PACKET_COUNT 48u
+// Size the old-format ring for a full USB FIFO of stereo 16-bit frames.
+#define AUDIO_FORMAT_TAIL_BUFFER_FRAMES \
+    (AUDIO_USB_FIFO_PACKET_COUNT * AUDIO_MAX_PACKET_BYTES / (AUDIO_PLAYBACK_CHANNELS * 2u))
 #define AUDIO_DIAG_EVENT_CAPACITY 32u
 #define AUDIO_OUTPUT_STOP_DELAY_US 250000u
 #define AUDIO_FB_SLEW_HZ_PER_MS 2u

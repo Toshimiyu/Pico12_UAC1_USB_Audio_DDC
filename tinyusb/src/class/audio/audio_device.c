@@ -1118,11 +1118,10 @@ static bool audiod_set_interface(uint8_t rhport, tusb_control_request_t const *p
     usbd_edpt_close(rhport, audio->ep_out);
   #endif
 
-    // Clear FIFOs, since data is no longer valid
-    tu_fifo_clear(&audio->ep_out_ff);
-
-    // Invoke callback - can be used to stop data sampling
+    // Let the application consume queued frames in the old format before
+    // resetting the FIFO for the new alternate setting.
     TU_VERIFY(tud_audio_set_itf_close_ep_cb(rhport, p_request));
+    tu_fifo_clear(&audio->ep_out_ff);
 
     audio->ep_out = 0;// Necessary?
 

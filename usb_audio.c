@@ -88,10 +88,17 @@ static uint64_t output_stop_deadline_us;
 static uint32_t rate_change_old_bytes_remaining;
 static audio_buffer_t *staging_buffer;
 static volatile uint32_t staging_frames;
-static int32_t transition_samples[AUDIO_TRANSITION_BUFFER_FRAMES * 2u];
-static uint32_t transition_read_frame;
-static uint32_t transition_write_frame;
-static uint32_t transition_queued_frames;
+typedef struct {
+    int32_t (*samples)[2];
+    uint32_t capacity;
+    uint32_t read_frame;
+    uint32_t queued_frames;
+} pcm_ring_t;
+
+static int32_t transition_samples[AUDIO_TRANSITION_BUFFER_FRAMES][2];
+static int32_t format_tail_samples[AUDIO_FORMAT_TAIL_BUFFER_FRAMES][2];
+static pcm_ring_t transition_pcm = {transition_samples, AUDIO_TRANSITION_BUFFER_FRAMES, 0, 0};
+static pcm_ring_t format_tail_pcm = {format_tail_samples, AUDIO_FORMAT_TAIL_BUFFER_FRAMES, 0, 0};
 // Q16 parts per million estimate of the long-term host/device clock offset.
 // It is intentionally retained across stream stops and sample-rate changes.
 static int64_t estimated_clock_error_ppm_q16;
@@ -109,6 +116,7 @@ static uint32_t last_feedback_tx_count;
 static bool cdc_was_connected;
 
 static void service_tail_fade(void);
+static void consume_audio_packet(bool closing_format);
 
 static void record_audio_diag_event(uint32_t type, uint32_t value, uint32_t aux) {
     uint32_t write = __atomic_load_n(&audio_diag_event_write, __ATOMIC_RELAXED);
@@ -271,15 +279,23 @@ static bool queue_i2s_frame(int32_t left, int32_t right) {
     return true;
 }
 
-static void transfer_transition_frames(void) {
-    while (transition_queued_frames) {
-        uint32_t index = transition_read_frame;
-        int32_t left = transition_samples[2u * index];
-        int32_t right = transition_samples[2u * index + 1u];
+static void transfer_pcm_ring(pcm_ring_t *ring) {
+    while (ring->queued_frames) {
+        int32_t left = ring->samples[ring->read_frame][0];
+        int32_t right = ring->samples[ring->read_frame][1];
         if (!queue_i2s_frame(left, right)) break;
-        if (++transition_read_frame == AUDIO_TRANSITION_BUFFER_FRAMES) transition_read_frame = 0;
-        --transition_queued_frames;
+        if (++ring->read_frame == ring->capacity) ring->read_frame = 0;
+        --ring->queued_frames;
     }
+}
+
+static void transfer_transition_frames(void) {
+    transfer_pcm_ring(&transition_pcm);
+    if (!transition_pcm.queued_frames) transfer_pcm_ring(&format_tail_pcm);
+}
+
+static bool transition_frames_pending(void) {
+    return transition_pcm.queued_frames || format_tail_pcm.queued_frames;
 }
 
 static void start_audio_output(void) {
@@ -328,15 +344,13 @@ static void set_rate(uint32_t rate) {
     rate_change_request_pending = true;
     rate_change_old_bytes_remaining = tud_audio_available();
     reset_rate_diagnostics_window();
-    // New-rate samples from an earlier, superseded request cannot be played at
-    // this requested rate; keep only samples arriving after this request.
-    transition_read_frame = 0;
-    transition_write_frame = 0;
-    transition_queued_frames = 0;
+    // Already decoded transition frames belong to active_rate. Drain them
+    // before starting a second clock change.
 }
 
 static void begin_rate_transition(void) {
-    if (!rate_change_request_pending || rate_change_old_bytes_remaining) return;
+    if (!rate_change_request_pending || rate_change_old_bytes_remaining ||
+        rate_change_pending || transition_frames_pending()) return;
     rate_change_request_pending = false;
     rate_change_pending = true;
     rate_change_clock_applied = false;
@@ -353,11 +367,6 @@ bool tud_audio_set_itf_cb(uint8_t rhport, tusb_control_request_t const *request)
         record_audio_diag_event(AUDIO_DIAG_ALT_SET, alt, 0u);
         uint8_t previous_alt = active_alt;
         if (previous_alt != alt && previous_alt != 0) tail_fade_pending = true;
-        if (rate_change_pending && active_alt != alt) {
-            transition_read_frame = 0;
-            transition_write_frame = 0;
-            transition_queued_frames = 0;
-        }
         streaming = (alt != 0);
         active_alt = alt;
         if (streaming) {
@@ -388,11 +397,14 @@ bool tud_audio_set_itf_close_ep_cb(uint8_t rhport, tusb_control_request_t const 
     if ((uint8_t)request->wIndex == ITF_AUDIO_STREAMING) {
         __atomic_fetch_add(&host_alt_close_count, 1u, __ATOMIC_RELAXED);
         record_audio_diag_event(AUDIO_DIAG_ALT_CLOSE, (uint8_t)request->wValue, 0u);
-    }
-    if ((uint8_t)request->wIndex == ITF_AUDIO_STREAMING && (uint8_t)request->wValue == 0u) {
-        streaming = false;
-        tud_audio_clear_ep_out_ff();
-        if (rate_change_request_pending) rate_change_old_bytes_remaining = 0;
+        // Decode the old alternate setting's complete frames before TinyUSB
+        // clears the FIFO. Stop if there is no room or the rate boundary is reached.
+        while (streaming) {
+            uint16_t pending = tud_audio_available();
+            if (!pending) break;
+            consume_audio_packet(true);
+            if (tud_audio_available() >= pending) break;
+        }
     }
     return true;
 }
@@ -462,9 +474,8 @@ void tud_umount_cb(void) {
         staging_buffer = NULL;
         staging_frames = 0;
     }
-    transition_read_frame = 0;
-    transition_write_frame = 0;
-    transition_queued_frames = 0;
+    transition_pcm.queued_frames = 0;
+    format_tail_pcm.queued_frames = 0;
     fade_frames = 0;
     tail_fade_pending = false;
     output_stop_pending = false;
@@ -638,7 +649,7 @@ static void update_feedback_controller(void) {
     publish_feedback_value();
 }
 
-static void consume_audio_packet(void) {
+static void consume_audio_packet(bool closing_format) {
     uint16_t available = tud_audio_available();
     if (!available) return;
     if (rate_change_request_pending) {
@@ -646,7 +657,12 @@ static void consume_audio_packet(void) {
         if (available > rate_change_old_bytes_remaining) available = (uint16_t)rate_change_old_bytes_remaining;
     }
 
-    bool stage_transition = streaming && rate_change_pending;
+    if (!closing_format && (format_tail_pcm.queued_frames ||
+        (!rate_change_pending && transition_pcm.queued_frames))) return;
+
+    pcm_ring_t *destination = NULL;
+    if (closing_format) destination = &format_tail_pcm;
+    else if (streaming && rate_change_pending) destination = &transition_pcm;
     uint8_t bytes_per_sample = active_resolution == 24u ? 3u : 2u;
     uint8_t frame_bytes = (uint8_t)(bytes_per_sample * 2u);
     uint16_t chunk_limit = (uint16_t)(AUDIO_BUFFER_FRAMES * frame_bytes);
@@ -654,22 +670,18 @@ static void consume_audio_packet(void) {
     uint16_t chunk = available > chunk_limit ? chunk_limit : available;
     chunk = (uint16_t)(chunk - (chunk % frame_bytes));
 
-    if (stage_transition) {
-        uint32_t free_frames = AUDIO_TRANSITION_BUFFER_FRAMES - transition_queued_frames;
+    if (destination) {
+        uint32_t free_frames = destination->capacity - destination->queued_frames;
         if (chunk / frame_bytes > free_frames) {
             chunk = (uint16_t)(free_frames * frame_bytes);
         }
-    } else if (streaming && transition_queued_frames) {
-        // Preserve ordering: move all staged new-rate frames into the playback
-        // ring before consuming later packets from TinyUSB's FIFO.
-        return;
     }
     if (!chunk) return;
 
     // Keep the packet in TinyUSB's FIFO until the application has a buffer.
     // Reading first and checking the pool afterward silently discarded audio
     // whenever the I2S queue briefly consumed all but the reserved buffer.
-    if (streaming && !rate_change_pending && !buffer_available_with_reserve()) return;
+    if (streaming && !destination && !buffer_available_with_reserve()) return;
 
     uint8_t packet[AUDIO_MAX_PACKET_BYTES];
     uint16_t bytes = tud_audio_read(packet, chunk);
@@ -692,7 +704,7 @@ static void consume_audio_packet(void) {
         rate_change_old_bytes_remaining = bytes >= rate_change_old_bytes_remaining
             ? 0u : rate_change_old_bytes_remaining - bytes;
     }
-    if (!streaming || rate_change_pending || bytes % frame_bytes) return;
+    if (!streaming || bytes % frame_bytes) return;
 
     uint32_t frames = bytes / frame_bytes;
     if (!frames || frames > AUDIO_BUFFER_FRAMES) return;
@@ -710,11 +722,12 @@ static void consume_audio_packet(void) {
             right = (int32_t)r * 65536;
             src += 4;
         }
-        if (stage_transition) {
-            transition_samples[2u * transition_write_frame] = left;
-            transition_samples[2u * transition_write_frame + 1u] = right;
-            if (++transition_write_frame == AUDIO_TRANSITION_BUFFER_FRAMES) transition_write_frame = 0;
-            ++transition_queued_frames;
+        if (destination) {
+            uint32_t write_frame = destination->read_frame + destination->queued_frames;
+            if (write_frame >= destination->capacity) write_frame -= destination->capacity;
+            destination->samples[write_frame][0] = left;
+            destination->samples[write_frame][1] = right;
+            ++destination->queued_frames;
         } else if (!queue_i2s_frame(left, right)) {
             return; // The reserve check above keeps this path from consuming an unqueueable packet.
         }
@@ -773,7 +786,7 @@ void usb_audio_task(void) {
 
     // Deliver already-staged transition samples before accepting later USB
     // packets, so rate-switch ordering remains intact.
-    if (!rate_change_pending && transition_queued_frames) transfer_transition_frames();
+    if (!rate_change_pending) transfer_transition_frames();
 
     // Audio receive and conversion have priority over maintenance and CDC
     // reporting. Keep consuming while the FIFO makes forward progress.
@@ -784,29 +797,27 @@ void usb_audio_task(void) {
         }
         uint16_t pending = tud_audio_available();
         if (!pending) break;
-        consume_audio_packet();
-        if (rate_change_request_pending && !rate_change_old_bytes_remaining) continue;
+        consume_audio_packet(false);
         if (tud_audio_available() >= pending) break;
     }
 
     uint16_t audio_fifo_pending = tud_audio_available();
 
-    // If a rate change arrives before playback has started, discard any stale
-    // pre-start queue rather than bypassing the 40% start-waterline threshold.
-    // New-rate samples remain in the transition buffer until reconfiguration.
+    // The old queue cannot reach the normal start watermark after the rate
+    // boundary. Play the frames it already holds before changing the clock.
     if (rate_change_pending && !rate_change_clock_applied &&
         !i2s_output_started && audio_i2s_get_queued_frames()) {
-        audio_i2s_discard_queued();
+        start_audio_output();
     }
     if (rate_change_pending && !rate_change_clock_applied && audio_i2s_is_idle()) {
         if (i2s_output_started) {
             stop_audio_output();
         }
-        stream_format.sample_freq = pending_rate;
+        stream_format.sample_freq = active_rate;
         __atomic_fetch_add(&i2s_rate_apply_count, 1u, __ATOMIC_RELAXED);
-        record_audio_diag_event(AUDIO_DIAG_I2S_RATE_BEGIN, pending_rate, 0u);
-        audio_i2s_set_sample_rate(pending_rate);
-        record_audio_diag_event(AUDIO_DIAG_I2S_RATE_END, pending_rate, 0u);
+        record_audio_diag_event(AUDIO_DIAG_I2S_RATE_BEGIN, active_rate, 0u);
+        audio_i2s_set_sample_rate(active_rate);
+        record_audio_diag_event(AUDIO_DIAG_I2S_RATE_END, active_rate, 0u);
         rate_change_clock_applied = true;
         rate_change_settle_deadline_us = time_us_32() + AUDIO_RATE_SETTLE_DELAY_US;
     }
@@ -819,12 +830,12 @@ void usb_audio_task(void) {
         if (streaming) request_transition();
     }
 
-    if (!rate_change_pending && transition_queued_frames) transfer_transition_frames();
+    if (!rate_change_pending) transfer_transition_frames();
 
     audio_fifo_pending = tud_audio_available();
-    bool audio_work_pending = audio_fifo_pending != 0u || transition_queued_frames != 0u;
+    bool audio_work_pending = audio_fifo_pending != 0u || transition_frames_pending();
 
-    if (output_stop_pending && !streaming &&
+    if (output_stop_pending && !streaming && !transition_frames_pending() && !staging_frames &&
         (audio_i2s_is_idle() || time_us_64() >= output_stop_deadline_us)) {
         // On timeout, drop any stale prepared PCM so a later stream begins
         // from fresh host data and the normal 40% prefill threshold.
@@ -844,17 +855,15 @@ void usb_audio_task(void) {
     }
 
     // Treat a 500 ms gap in USB audio packets as an inactive signal. Fade the
-    // tail, wait until I2S has drained, then clear stale staging/transition
-    // samples so a resumed stream cannot replay data from before the gap.
-    audio_work_pending = tud_audio_available() != 0u || transition_queued_frames != 0u;
+    // tail and wait for I2S to drain before resetting the staging state.
+    audio_work_pending = tud_audio_available() != 0u || transition_frames_pending();
     if (!audio_work_pending && streaming && !no_signal_cleanup_pending && !no_signal_cleanup_done &&
         time_us_64() - last_audio_packet_us >= AUDIO_NO_SIGNAL_TIMEOUT_US) {
         no_signal_cleanup_pending = true;
         tail_fade_pending = true;
     }
-    // Clearing the 32 KiB transition buffer is deferred while USB audio is
-    // waiting in TinyUSB's FIFO.
-    audio_work_pending = tud_audio_available() != 0u || transition_queued_frames != 0u;
+    // Finish cleanup only after all received audio has been handled.
+    audio_work_pending = tud_audio_available() != 0u || transition_frames_pending();
     if (!audio_work_pending && no_signal_cleanup_pending && audio_i2s_is_idle()) {
         audio_i2s_set_muted(true);
         if (staging_buffer) {
@@ -863,10 +872,6 @@ void usb_audio_task(void) {
             staging_buffer = NULL;
             staging_frames = 0;
         }
-        memset(transition_samples, 0, sizeof(transition_samples));
-        transition_read_frame = 0;
-        transition_write_frame = 0;
-        transition_queued_frames = 0;
         fade_frames = 0;
         last_left = 0;
         last_right = 0;
