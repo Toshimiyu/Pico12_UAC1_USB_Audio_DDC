@@ -8,6 +8,12 @@ Based on the original implementation, this project adds a migration to TinyUSB, 
 
 [日本語版](readme.md)
 
+## Use cases
+
+- USB DAC with an I²S DAC such as the Pico Audio Pack
+- USB-to-I²S audio output using a Pico or Pico 2
+- A starting point for customizing or developing USB audio for the Pico Audio Pack
+
 ## Highlights
 
 - TinyUSB-based USB Audio Class 1.0 for Pico and Pico 2
@@ -64,57 +70,109 @@ The I²S PIO divider is updated when the sample rate changes. The Pico 2 build s
 - When switching between 16-bit and 24-bit PCM, complete frames in the old USB format are recovered before the USB FIFO is cleared. A separate 6,984-stereo-frame ring can hold a full FIFO of 16-bit PCM when the ring is empty. Buffered PCM enters the playback queue ahead of later arrivals. If repeated switches fill this ring, some old-format frames still in the FIFO may be discarded.
 - PCM fade-in is applied at stream start/resume and during rate changes. On a DMA underrun, the last PCM value is briefly faded to digital silence.
 
+Signal path overview:
+
+```mermaid
+flowchart LR
+    Host[USB host] --> UAC[TinyUSB UAC1]
+    UAC --> FIFO[USB FIFO / PCM processing]
+    FIFO --> Ring[DMA ring buffer]
+    Ring --> I2S[PIO I²S]
+    I2S --> DAC[I²S DAC]
+    Ring -. buffer level .-> PI[PI control]
+    PI -. USB feedback .-> Host
+```
+
 ## Build with PowerShell
 
-The current VS Code `build` configuration produces the standard Pico 2 (XIP) build. Board and RAM-execution settings are cached per CMake build directory, so check the output if you change the configuration.
+The current VS Code `build` configuration produces the standard Pico 2 (XIP) build. The `build` folder is reserved for VS Code builds and is not used or deleted by the PowerShell procedure below. Board and RAM-execution settings are cached per CMake build directory.
 
-This project uses Pico SDK 2.3.1, CMake, and Ninja. Open PowerShell, change to the project root directory, and use a separate build directory for each board.
+This project uses Pico SDK 2.3.1, Toolchain 15_2_Rel1, CMake, and Ninja. The example below uses CMake 3.31.5 and Ninja 1.13.2 managed by the Pico VS Code extension. Adjust the paths in the script if your installed versions differ. Open PowerShell and change to the project root directory before running it.
 
-```powershell
-# Change to the project directory (adjust this path if needed)
-Set-Location "C:\path\to\Pico12_UAC1_USB_Audio_DDC"
-
-# Verify that CMake and Ninja are available
-cmake --version
-ninja --version
-
-# Configure and build Pico (RP2040)
-cmake -S . -B build-pico1 -G Ninja -DPICO_BOARD=pico
-cmake --build build-pico1 --target Pico1
-
-# Configure and build Pico 2 (RP2350)
-cmake -S . -B build-pico2 -G Ninja -DPICO_BOARD=pico2
-cmake --build build-pico2 --target Pico2
-```
-
-The UF2 files are `build-pico1\Pico12_UAC1_USB_Audio_DDC_Pico1_N.uf2` and `build-pico2\Pico12_UAC1_USB_Audio_DDC_Pico2_N.uf2`. Connect the target board in BOOTSEL mode and copy the matching UF2 file to it. If PowerShell cannot find `ninja`, add the folder containing `ninja.exe` to PATH and reopen PowerShell.
-
-### Build RAM-execution versions
-
-In PowerShell, change to the project root and build with `PICO_COPY_TO_RAM=ON`. Adjust the directory below to match your checkout. The build output goes into the directory specified by `-B`, separate from VS Code's `build` directory.
-
-Pico (RP2040):
+This procedure deletes and recreates only the selected build directory (`build-pico1`, `build-pico2`, `build-pico1-ram`, or `build-pico2-ram`) for a clean build. Make sure it contains no build outputs you need to keep. Other build directories are not removed.
 
 ```powershell
+# Change to the project root directory (adjust this path if needed)
 Set-Location "C:\path\to\Pico12_UAC1_USB_Audio_DDC"
-cmake -S . -B build-pico1-ram -G Ninja -DPICO_BOARD=pico -DPICO_COPY_TO_RAM=ON
-cmake --build build-pico1-ram --target Pico1
+
+$projectRoot = (Get-Location).ProviderPath
+$cmake = Join-Path $env:USERPROFILE '.pico-sdk\cmake\v3.31.5\bin\cmake.exe'
+$ninja = Join-Path $env:USERPROFILE '.pico-sdk\ninja\v1.13.2\ninja.exe'
+
+function Build-PicoFirmware {
+    param(
+        [Parameter(Mandatory)]
+        [ValidateSet('pico', 'pico2')]
+        [string]$Board,
+        [switch]$CopyToRam
+    )
+
+    if ($Board -eq 'pico') {
+        $target = 'Pico1'
+        $buildName = 'build-pico1'
+    } else {
+        $target = 'Pico2'
+        $buildName = 'build-pico2'
+    }
+
+    $ramOption = 'OFF'
+    $variant = 'N'
+    if ($CopyToRam) {
+        $variant = 'R'
+        $ramOption = 'ON'
+        $buildName += '-ram'
+    }
+
+    foreach ($requiredFile in @($cmake, $ninja, (Join-Path $projectRoot 'CMakeLists.txt'))) {
+        if (-not (Test-Path -LiteralPath $requiredFile -PathType Leaf)) {
+            throw "Required file not found: $requiredFile"
+        }
+    }
+
+    $root = (Resolve-Path -LiteralPath $projectRoot -ErrorAction Stop).ProviderPath
+    $buildDir = Join-Path $root $buildName
+    if (Test-Path -LiteralPath $buildDir) {
+        $existing = Get-Item -LiteralPath $buildDir -Force -ErrorAction Stop
+        if ($existing.FullName -ne $buildDir -or -not $existing.PSIsContainer -or
+            ($existing.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "Build directory cannot be safely removed: $buildDir"
+        }
+        Remove-Item -LiteralPath $buildDir -Recurse -Force -ErrorAction Stop
+    }
+
+    & $cmake -S $root -B $buildDir -G Ninja "-DCMAKE_MAKE_PROGRAM=$ninja" "-DPICO_BOARD=$Board" "-DPICO_COPY_TO_RAM=$ramOption"
+    if ($LASTEXITCODE -ne 0) {
+        throw "CMake configuration failed: $buildName"
+    }
+
+    & $cmake --build $buildDir --target $target
+    if ($LASTEXITCODE -ne 0) {
+        throw "Build failed: $buildName"
+    }
+
+    $uf2 = Join-Path $buildDir "Pico12_UAC1_USB_Audio_DDC_${target}_$variant.uf2"
+    Get-Item -LiteralPath $uf2 -ErrorAction Stop | Select-Object FullName, Length
+}
+
+# Run only the builds you need
+Build-PicoFirmware -Board pico
+Build-PicoFirmware -Board pico2
+Build-PicoFirmware -Board pico -CopyToRam
+Build-PicoFirmware -Board pico2 -CopyToRam
 ```
 
-Pico 2 (RP2350):
+### Generated UF2 files
 
-```powershell
-Set-Location "C:\path\to\Pico12_UAC1_USB_Audio_DDC"
-cmake -S . -B build-pico2-ram -G Ninja -DPICO_BOARD=pico2 -DPICO_COPY_TO_RAM=ON
-cmake --build build-pico2-ram --target Pico2
-```
+The following UF2 files are generated by the build steps above. Connect the target board in BOOTSEL mode and copy the matching file to it.
 
-| Board | RAM-execution UF2 within the project |
-| --- | --- |
-| Pico | `build-pico1-ram\Pico12_UAC1_USB_Audio_DDC_Pico1_R.uf2` |
-| Pico 2 | `build-pico2-ram\Pico12_UAC1_USB_Audio_DDC_Pico2_R.uf2` |
+| UF2 file | Board | Build type |
+| --- | --- | --- |
+| `build-pico1\Pico12_UAC1_USB_Audio_DDC_Pico1_N.uf2` | Raspberry Pi Pico (RP2040) | Standard (XIP) |
+| `build-pico2\Pico12_UAC1_USB_Audio_DDC_Pico2_N.uf2` | Raspberry Pi Pico 2 (RP2350) | Standard (XIP) |
+| `build-pico1-ram\Pico12_UAC1_USB_Audio_DDC_Pico1_R.uf2` | Raspberry Pi Pico (RP2040) | RAM execution |
+| `build-pico2-ram\Pico12_UAC1_USB_Audio_DDC_Pico2_R.uf2` | Raspberry Pi Pico 2 (RP2350) | RAM execution |
 
-Connect the target board in BOOTSEL mode and copy its RAM-execution UF2 file. The UF2 boots from flash, then copies the program into SRAM at startup for execution.
+RAM-execution UF2 files boot from flash, then copy the program into SRAM at startup for execution.
 
 ## CDC diagnostic log
 
@@ -130,9 +188,14 @@ Open the USB CDC serial port with a terminal such as Tera Term to see periodic `
 - `under`: cumulative DMA underruns. It can increase after playback stops, so check whether it keeps increasing during steady playback
 - `i2srate`, `dmaon`, `dmaoff`, `outstart`, `outstop`: counters for I²S rate application and output state
 
+## Known issues
+
+- The cause of audio dropouts has not been identified, and their resolution has not been confirmed.
+- The number of frames lost during switches after adding the old-format ring has not been verified. Diagnostic logs alone cannot establish whether dropouts or pop noise were audible.
+
 ## Validation status
 
-The cause of audio dropouts has not yet been identified. Potential causes in the code have been addressed, and no pop noise was detected during testing in the experimental setup. No pop noise was observed in the latest standard-build playback test at 96 kHz / 24-bit either, but this does not establish that the dropouts have been resolved.
+No pop noise was detected in the experimental setup or in the latest standard-build playback test at 96 kHz / 24-bit.
 
 The following hardware results were obtained with Windows 11 **before the old-format ring was added**.
 

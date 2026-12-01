@@ -8,6 +8,12 @@ Pico Audio Pack向けのUSB Audio Class 1.0 DAC/DDCファームウェアです�
 
 [English version](README.en.md)
 
+## 用途
+
+- Pico Audio PackなどのI²S DACを接続したUSB DAC
+- Pico／Pico 2を使ったUSBからI²Sへの音声出力
+- Pico Audio Pack向けUSBオーディオの改造・開発ベース
+
 ## 主な特徴
 
 - TinyUSBベースのUSB Audio Class 1.0、Pico／Pico 2対応
@@ -64,57 +70,109 @@ Pico Audio Pack向けのUSB Audio Class 1.0 DAC/DDCファームウェアです�
 - 16／24 bitの切替では、USB FIFOをクリアする前に、旧形式の完全なフレームを別のリングに回収します。このリングは6,984ステレオフレーム分あり、空の状態なら16 bit PCMで満杯のUSB FIFOを収容できます。退避したPCMは、後から届いたPCMより先に再生キューへ移します。連続切替などで退避領域が埋まると、FIFOに残った旧形式のフレームが破棄される場合があります。
 - ストリーム開始・再開・レート切替時はPCMにフェードインを適用します。DMAアンダーラン時は直前のPCM値から短くフェードアウトして無音へ移ります。
 
+信号経路の概要：
+
+```mermaid
+flowchart LR
+    Host[USBホスト] --> UAC[TinyUSB UAC1]
+    UAC --> FIFO[USB FIFO / PCM処理]
+    FIFO --> Ring[DMAリングバッファー]
+    Ring --> I2S[PIO I²S]
+    I2S --> DAC[I²S DAC]
+    Ring -. 水位 .-> PI[PI制御]
+    PI -. USBフィードバック .-> Host
+```
+
 ## ビルド（PowerShell）
 
-現在のVS Codeの `build` 設定では、ビルドするとPico 2の通常版（XIP）が生成されます。ボードやRAM実行の設定はCMakeのビルドディレクトリごとに保持されるため、設定を変更した場合は生成物を確認してください。
+現在のVS Codeの `build` 設定では、ビルドするとPico 2の通常版（XIP）が生成されます。`build` フォルダーはVS Codeからのビルド用で、以下のPowerShell手順では使用・削除しません。ボードやRAM実行の設定はCMakeのビルドディレクトリごとに保持されます。
 
-Pico SDK 2.3.1、CMake、Ninjaを使用します。PowerShellを開き、プロジェクトのルートフォルダーへ移動してから実行してください。PicoとPico 2は別々のビルドディレクトリにします。
+Pico SDK 2.3.1、Toolchain 15_2_Rel1、CMake、Ninjaを使用します。以下はPico VS Code拡張機能が管理するCMake 3.31.5とNinja 1.13.2を使う例です。異なるバージョンを使用する場合は、スクリプト内のパスを調整してください。PowerShellでプロジェクトのルートフォルダーへ移動してから実行します。
 
-```powershell
-# プロジェクトのフォルダーへ移動（実際の保存先に合わせてください）
-Set-Location "C:\path\to\Pico12_UAC1_USB_Audio_DDC"
-
-# CMakeとNinjaが認識されることを確認
-cmake --version
-ninja --version
-
-# Pico（RP2040）を構成してビルド
-cmake -S . -B build-pico1 -G Ninja -DPICO_BOARD=pico
-cmake --build build-pico1 --target Pico1
-
-# Pico 2（RP2350）を構成してビルド
-cmake -S . -B build-pico2 -G Ninja -DPICO_BOARD=pico2
-cmake --build build-pico2 --target Pico2
-```
-
-生成されるUF2は `build-pico1\Pico12_UAC1_USB_Audio_DDC_Pico1_N.uf2` と `build-pico2\Pico12_UAC1_USB_Audio_DDC_Pico2_N.uf2` です。対象ボードをBOOTSELモードで接続し、対応するUF2をコピーしてください。`ninja` が認識されない場合は、Ninjaの実行ファイルがあるフォルダーをPATHへ追加してからPowerShellを開き直してください。
-
-### RAM実行版をビルドする場合
-
-PowerShellでプロジェクトのルートフォルダーに移動し、`PICO_COPY_TO_RAM=ON`を指定してビルドします。以下の移動先は実際の保存先に合わせて変更してください。`-B`で指定したフォルダーにビルド結果が生成されるため、VS Codeの `build` フォルダーとは別になります。
-
-Pico（RP2040）：
+この手順は、ビルドのたびに対象のビルドフォルダー（`build-pico1`、`build-pico2`、`build-pico1-ram`、または`build-pico2-ram`）を削除してから再作成します。必要な生成物が残っていないことを確認してから実行してください。他のビルドフォルダーは削除しません。
 
 ```powershell
+# プロジェクトのルートフォルダーへ移動（実際の保存先に合わせてください）
 Set-Location "C:\path\to\Pico12_UAC1_USB_Audio_DDC"
-cmake -S . -B build-pico1-ram -G Ninja -DPICO_BOARD=pico -DPICO_COPY_TO_RAM=ON
-cmake --build build-pico1-ram --target Pico1
+
+$projectRoot = (Get-Location).ProviderPath
+$cmake = Join-Path $env:USERPROFILE '.pico-sdk\cmake\v3.31.5\bin\cmake.exe'
+$ninja = Join-Path $env:USERPROFILE '.pico-sdk\ninja\v1.13.2\ninja.exe'
+
+function Build-PicoFirmware {
+    param(
+        [Parameter(Mandatory)]
+        [ValidateSet('pico', 'pico2')]
+        [string]$Board,
+        [switch]$CopyToRam
+    )
+
+    if ($Board -eq 'pico') {
+        $target = 'Pico1'
+        $buildName = 'build-pico1'
+    } else {
+        $target = 'Pico2'
+        $buildName = 'build-pico2'
+    }
+
+    $ramOption = 'OFF'
+    $variant = 'N'
+    if ($CopyToRam) {
+        $variant = 'R'
+        $ramOption = 'ON'
+        $buildName += '-ram'
+    }
+
+    foreach ($requiredFile in @($cmake, $ninja, (Join-Path $projectRoot 'CMakeLists.txt'))) {
+        if (-not (Test-Path -LiteralPath $requiredFile -PathType Leaf)) {
+            throw "必要なファイルが見つかりません。 $requiredFile"
+        }
+    }
+
+    $root = (Resolve-Path -LiteralPath $projectRoot -ErrorAction Stop).ProviderPath
+    $buildDir = Join-Path $root $buildName
+    if (Test-Path -LiteralPath $buildDir) {
+        $existing = Get-Item -LiteralPath $buildDir -Force -ErrorAction Stop
+        if ($existing.FullName -ne $buildDir -or -not $existing.PSIsContainer -or
+            ($existing.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "ビルドフォルダーを安全に削除できません。 $buildDir"
+        }
+        Remove-Item -LiteralPath $buildDir -Recurse -Force -ErrorAction Stop
+    }
+
+    & $cmake -S $root -B $buildDir -G Ninja "-DCMAKE_MAKE_PROGRAM=$ninja" "-DPICO_BOARD=$Board" "-DPICO_COPY_TO_RAM=$ramOption"
+    if ($LASTEXITCODE -ne 0) {
+        throw "CMakeの構成に失敗しました。 $buildName"
+    }
+
+    & $cmake --build $buildDir --target $target
+    if ($LASTEXITCODE -ne 0) {
+        throw "ビルドに失敗しました。 $buildName"
+    }
+
+    $uf2 = Join-Path $buildDir "Pico12_UAC1_USB_Audio_DDC_${target}_$variant.uf2"
+    Get-Item -LiteralPath $uf2 -ErrorAction Stop | Select-Object FullName, Length
+}
+
+# 必要なビルドだけ実行
+Build-PicoFirmware -Board pico
+Build-PicoFirmware -Board pico2
+Build-PicoFirmware -Board pico -CopyToRam
+Build-PicoFirmware -Board pico2 -CopyToRam
 ```
 
-Pico 2（RP2350）：
+### 生成されるUF2ファイル
 
-```powershell
-Set-Location "C:\path\to\Pico12_UAC1_USB_Audio_DDC"
-cmake -S . -B build-pico2-ram -G Ninja -DPICO_BOARD=pico2 -DPICO_COPY_TO_RAM=ON
-cmake --build build-pico2-ram --target Pico2
-```
+以下は上記のビルド手順で生成されるUF2ファイルです。対象ボードをBOOTSELモードで接続し、対応するファイルをコピーしてください。
 
-| ボード | プロジェクト内のRAM実行版UF2 |
-| --- | --- |
-| Pico | `build-pico1-ram\Pico12_UAC1_USB_Audio_DDC_Pico1_R.uf2` |
-| Pico 2 | `build-pico2-ram\Pico12_UAC1_USB_Audio_DDC_Pico2_R.uf2` |
+| UF2ファイル | ボード | ビルド形式 |
+| --- | --- | --- |
+| `build-pico1\Pico12_UAC1_USB_Audio_DDC_Pico1_N.uf2` | Raspberry Pi Pico（RP2040） | 通常版（XIP） |
+| `build-pico2\Pico12_UAC1_USB_Audio_DDC_Pico2_N.uf2` | Raspberry Pi Pico 2（RP2350） | 通常版（XIP） |
+| `build-pico1-ram\Pico12_UAC1_USB_Audio_DDC_Pico1_R.uf2` | Raspberry Pi Pico（RP2040） | RAM実行版 |
+| `build-pico2-ram\Pico12_UAC1_USB_Audio_DDC_Pico2_R.uf2` | Raspberry Pi Pico 2（RP2350） | RAM実行版 |
 
-対象ボードのRAM実行版UF2をBOOTSELモードでコピーしてください。UF2はフラッシュから起動し、起動時にプログラムをSRAMへコピーして実行します。
+RAM実行版UF2はフラッシュから起動し、起動時にプログラムをSRAMへコピーして実行します。
 
 ## CDC診断ログ
 
@@ -130,9 +188,14 @@ Tera TermなどでUSB CDCポートを開くと、`AUDIO`行と状態遷移イベ
 - `under`：DMAアンダーラン累積数。再生停止後は増える場合があるため、再生中に増え続けるかを確認してください
 - `i2srate`、`dmaon`、`dmaoff`、`outstart`、`outstop`：I²Sレート適用および出力状態のカウンター
 
+## 既知の問題
+
+- 音切れの原因は特定できておらず、解消したことも確認できていません。
+- 旧形式用リング追加後の切替時に欠落したフレーム数は未確認です。診断ログだけでは、音切れやポップノイズが聴感上発生したかは判定できません。
+
 ## 動作確認状況
 
-音切れの原因は現時点では特定できていません。コード上で原因となり得る箇所には対策を実施し、実験環境での動作確認ではポップノイズは検出されていません。今回の通常版96kHz／24bit再生試験でもポップ音は確認されませんでしたが、音切れの解消を確認したものではありません。
+実験環境での動作確認ではポップノイズは検出されていません。通常版の96kHz／24bit再生試験でもポップ音は確認されませんでした。
 
 以下の実機結果は、すべて**旧形式用リングの追加前**にWindows 11で確認したものです。
 
