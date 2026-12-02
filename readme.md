@@ -106,11 +106,11 @@ I²S DAC
 
 Pico SDK 2.3.1、Toolchain 15_2_Rel1、CMake、Ninjaを使用します。以下はPico VS Code拡張機能が管理するCMake 3.31.5とNinja 1.13.2を使う例です。異なるバージョンを使用する場合は、スクリプト内のパスを調整してください。PowerShellでプロジェクトのルートフォルダーへ移動してから実行します。
 
-この手順は、ビルドのたびに対象のビルドフォルダー（`build-pico1`、`build-pico2`、`build-pico1-ram`、または`build-pico2-ram`）を削除してから再作成します。必要な生成物が残っていないことを確認してから実行してください。他のビルドフォルダーは削除しません。
+この手順は、ビルドのたびに対象のビルドフォルダー（`build-pico1`、`build-pico2`、`build-pico1-ram`、または`build-pico2-ram`）を削除してから再作成するクリーンビルドです。フォルダー内のファイルはすべて削除されるため、必要な生成物は事前に別の場所へ保存してください。他のビルドフォルダーは削除しません。
 
 ```powershell
 # プロジェクトのルートフォルダーへ移動（実際の保存先に合わせてください）
-Set-Location "C:\path\to\Pico12_UAC1_USB_Audio_DDC"
+Set-Location -LiteralPath "C:\path\to\Pico12_UAC1_USB_Audio_DDC" -ErrorAction Stop
 
 $projectRoot = (Get-Location).ProviderPath
 $cmake = Join-Path $env:USERPROFILE '.pico-sdk\cmake\v3.31.5\bin\cmake.exe'
@@ -167,7 +167,7 @@ function Build-PicoFirmware {
         throw "ビルドに失敗しました。 $buildName"
     }
 
-    $uf2 = Join-Path $buildDir "Pico12_UAC1_USB_Audio_DDC_${target}_$variant.uf2"
+    $uf2 = Join-Path $buildDir "Pico12_UAC1_USB_Audio_DDC_FFT_${target}_$variant.uf2"
     Get-Item -LiteralPath $uf2 -ErrorAction Stop | Select-Object FullName, Length
 }
 
@@ -184,10 +184,10 @@ Build-PicoFirmware -Board pico2 -CopyToRam
 
 | UF2ファイル | ボード | ビルド形式 |
 | --- | --- | --- |
-| `build-pico1\Pico12_UAC1_USB_Audio_DDC_Pico1_N.uf2` | Raspberry Pi Pico（RP2040） | 通常版（XIP） |
-| `build-pico2\Pico12_UAC1_USB_Audio_DDC_Pico2_N.uf2` | Raspberry Pi Pico 2（RP2350） | 通常版（XIP） |
-| `build-pico1-ram\Pico12_UAC1_USB_Audio_DDC_Pico1_R.uf2` | Raspberry Pi Pico（RP2040） | RAM実行版 |
-| `build-pico2-ram\Pico12_UAC1_USB_Audio_DDC_Pico2_R.uf2` | Raspberry Pi Pico 2（RP2350） | RAM実行版 |
+| `build-pico1\Pico12_UAC1_USB_Audio_DDC_FFT_Pico1_N.uf2` | Raspberry Pi Pico（RP2040） | 通常版（XIP） |
+| `build-pico2\Pico12_UAC1_USB_Audio_DDC_FFT_Pico2_N.uf2` | Raspberry Pi Pico 2（RP2350） | 通常版（XIP） |
+| `build-pico1-ram\Pico12_UAC1_USB_Audio_DDC_FFT_Pico1_R.uf2` | Raspberry Pi Pico（RP2040） | RAM実行版 |
+| `build-pico2-ram\Pico12_UAC1_USB_Audio_DDC_FFT_Pico2_R.uf2` | Raspberry Pi Pico 2（RP2350） | RAM実行版 |
 
 RAM実行版UF2はフラッシュから起動し、起動時にプログラムをSRAMへコピーして実行します。
 
