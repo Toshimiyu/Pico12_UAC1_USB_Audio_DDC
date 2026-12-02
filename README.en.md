@@ -1,6 +1,6 @@
 # Pico12_UAC1_USB_Audio_DDC
 
-USB-to-I²S DDC for Pico (RP2040) and Pico 2 (RP2350). TinyUSB UAC1 (16/24-bit, 44.1–96kHz), Pico Audio Pack, PIO+DMA, PI buffer control, USB feedback and CDC diagnostics.
+USB-to-I²S DDC for Pico (RP2040) and Pico 2 (RP2350). TinyUSB UAC1 (16/24-bit, 44.1–96kHz), Pico Audio Pack, PIO+DMA, PI buffer control, USB feedback, CDC diagnostics, and an 11-band spectrum display for Pico Display Pack 2.0.
 
 USB Audio Class 1.0 DAC/DDC firmware for Pico Audio Pack. It receives PCM audio from a host using TinyUSB's USB Audio Class 1.0 (UAC1) support and outputs I²S through PIO and DMA. Playback diagnostics are available over a USB CDC serial port.
 
@@ -22,6 +22,7 @@ Based on the original implementation, this project adds a migration to TinyUSB, 
 - Sample-rate and bit-depth switching
 - Fade-in at stream start, resume, and rate changes, and fade-out on DMA underrun
 - USB CDC diagnostic log
+- Left/right 11-band spectrum and independent peak meters on Pico Display Pack 2.0
 
 ## Supported hardware and audio formats
 
@@ -32,6 +33,16 @@ Based on the original implementation, this project adds a migration to TinyUSB, 
 - I²S output: 32-bit slots per channel
 - Pico Audio Pack pin assignment: DATA/GP9, BCLK/GP10, LRCLK/GP11
 - LUFA is not used; USB device support is implemented with TinyUSB
+
+## Spectrum and peak meters
+
+Connect a Pico Display Pack 2.0 (320×240, ST7789) over SPI0. The TFT uses DC/GP16, CS/GP17, SCK/GP18, MOSI/GP19, and BL/GP20. GP6–GP8, used by the Pack's RGB LED, are turned off.
+
+The display captures 1,024 samples per channel after playback gain and transition-ramp processing, then analyzes 11 bands from about 45 Hz to 22 kHz with fixed-point Goertzel filters. Wider bands divide the capture window into shorter segments and use the segment with the greatest power. Captures are taken about 25 times per second. The lowest bands around 90 Hz can overlap adjacent bands, especially at 88.2/96 kHz input. Horizontal peak meters track PCM peaks between captures and hold their white markers for about 300 ms.
+
+The Goertzel centers are 63, 125, 250, 500 Hz, 1, 2, 4, 8, 12.5, 16, and 20 kHz, selected from ISO 266 preferred frequencies; 12.5 kHz is abbreviated as “12k” on screen. Bandwidth boundaries are based on the geometric means of adjacent center frequencies.
+
+For each band, the greatest segment power is divided by the periodic Hann window's equivalent noise bandwidth (1.5 × sample rate ÷ segment length) and weighted by the A-weighting value at the center frequency. The resulting power density is converted to power in a 10 Hz reference bandwidth and displayed from −100 to 0 dBFS relative to a full-scale sine wave. Goertzel coefficients, display weights, and logarithmic thresholds for all supported sample rates are calculated at startup. The separate left/right peak meters display PCM peak level on an approximately −60 to 0 dBFS scale.
 
 ## Supported operating systems and test environment
 
@@ -61,6 +72,7 @@ The I²S PIO divider is updated when the sample rate changes. The Pico 2 build s
 
 ## Audio path and buffer control
 
+- For the first 7 seconds after boot, silence is sent to I²S while USB reception and feedback control continue. After the startup mute period, output starts with a fade-in once the playback buffer reaches its start threshold.
 - PCM data is received from the TinyUSB OUT FIFO, converted to samples for 32-bit I²S slots, and queued in DMA buffers.
 - The ring uses sixteen 256-frame DMA buffers, for a total capacity of 4096 frames.
 - Playback starts at 40% fill (about 1638 frames). The PI controller targets 50% fill (2048 frames).
