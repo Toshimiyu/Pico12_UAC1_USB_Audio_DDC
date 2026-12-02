@@ -297,7 +297,7 @@ void display_rta_init(void) {
     lcd_fill(159, 50, 2, 145, DIVIDER);
     lcd_fill(10, 198, 300, 1, DIVIDER);
     lcd_fill(10, 218, 300, 1, DIVIDER);
-    lcd_text(10, 226, "v1.0", AMBER, 1, 1);
+    lcd_text(10, 226, "Firmware v1.0", AMBER, 1, 1);
     static const char credit[] = "Created by Toshikiyu";
     lcd_text(LCD_WIDTH - 10u - (sizeof credit - 1u) * FONT_WIDTH, 226, credit, AMBER, 1, 1);
     lcd_text(10, 30, "L", AMBER, 1, 1);
