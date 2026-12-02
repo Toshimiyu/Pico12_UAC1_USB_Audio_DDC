@@ -12,6 +12,7 @@
 #include "tusb_config.h"
 #include "usb_audio.h"
 #include "Common.h"
+#include "spectrum.h"
 #include "pico/audio_i2s.h"
 #include "pico/stdlib.h"
 #include "hardware/clocks.h"
@@ -35,6 +36,8 @@ static uint8_t active_resolution = 16u;
 // USB alternate setting 0 is stopped, 1 is 16-bit, and 2 is 24-bit.
 static uint8_t active_alt;
 static bool streaming;
+static bool startup_mute_active = true;
+static uint64_t startup_mute_until_us;
 static int16_t playback_volume[AUDIO_PLAYBACK_CHANNELS];
 static uint32_t playback_gain[AUDIO_PLAYBACK_CHANNELS] = {AUDIO_DEFAULT_GAIN_Q30, AUDIO_DEFAULT_GAIN_Q30};
 static volatile bool i2s_output_started;
@@ -278,14 +281,19 @@ static bool queue_i2s_frame(int32_t left, int32_t right) {
         staging_frames = 0;
     }
 
-    left = apply_playback_gain(left, playback_gain[0]);
-    right = apply_playback_gain(right, playback_gain[1]);
+    // Queue silence so DMA and feedback keep running during the startup mute.
+    if (startup_mute_active) {
+        left = right = 0;
+    } else {
+        left = apply_playback_gain(left, playback_gain[0]);
+        right = apply_playback_gain(right, playback_gain[1]);
 
-    if (fade_frames) {
-        uint32_t gain = AUDIO_TRANSITION_RAMP_FRAMES - fade_frames + 1u;
-        left = (int32_t)(((int64_t)left * gain) / AUDIO_TRANSITION_RAMP_FRAMES);
-        right = (int32_t)(((int64_t)right * gain) / AUDIO_TRANSITION_RAMP_FRAMES);
-        --fade_frames;
+        if (fade_frames) {
+            uint32_t gain = AUDIO_TRANSITION_RAMP_FRAMES - fade_frames + 1u;
+            left = (int32_t)(((int64_t)left * gain) / AUDIO_TRANSITION_RAMP_FRAMES);
+            right = (int32_t)(((int64_t)right * gain) / AUDIO_TRANSITION_RAMP_FRAMES);
+            --fade_frames;
+        }
     }
 
     int32_t *out = (int32_t *)staging_buffer->buffer->bytes;
@@ -293,6 +301,7 @@ static bool queue_i2s_frame(int32_t left, int32_t right) {
     // The PIO emits the right slot first; keep USB L/R assignment explicit.
     out[2u * write_frame] = right;
     out[2u * write_frame + 1u] = left;
+    spectrum_feed(left, right, stream_format.sample_freq, active_resolution);
     ++staging_frames;
     last_left = left;
     last_right = right;
@@ -390,6 +399,7 @@ bool tud_audio_set_itf_cb(uint8_t rhport, tusb_control_request_t const *request)
         uint8_t alt = (uint8_t)request->wValue;
         record_audio_diag_event(AUDIO_DIAG_ALT_SET, alt, 0u);
         uint8_t previous_alt = active_alt;
+        if (previous_alt != alt) spectrum_reset_capture();
         if (previous_alt != alt && previous_alt != 0) tail_fade_pending = true;
         streaming = (alt != 0);
         active_alt = alt;
@@ -718,7 +728,9 @@ static void consume_audio_packet(bool closing_format) {
     uint8_t packet[AUDIO_MAX_PACKET_BYTES];
     uint16_t bytes = tud_audio_read(packet, chunk);
     if (bytes && streaming) {
-        last_audio_packet_us = time_us_64();
+        uint64_t now = time_us_64();
+        if (now - last_audio_packet_us >= 120000u) spectrum_reset_capture();
+        last_audio_packet_us = now;
         if (no_signal_cleanup_pending || no_signal_cleanup_done) {
             // If the host resumes before cleanup completes, let the existing
             // queued tail finish and ramp the first new samples back in.
@@ -758,8 +770,8 @@ static void consume_audio_packet(bool closing_format) {
         if (destination) {
             uint32_t write_frame = destination->read_frame + destination->queued_frames;
             if (write_frame >= destination->capacity) write_frame -= destination->capacity;
-            destination->samples[write_frame][0] = left;
-            destination->samples[write_frame][1] = right;
+            destination->samples[write_frame][0] = startup_mute_active ? 0 : left;
+            destination->samples[write_frame][1] = startup_mute_active ? 0 : right;
             ++destination->queued_frames;
         } else if (!queue_i2s_frame(left, right)) {
             return; // The reserve check above keeps this path from consuming an unqueueable packet.
@@ -774,7 +786,8 @@ static void service_tail_fade(void) {
     tail_fade_pending = false;
 }
 
-void usb_audio_init(void) {
+void usb_audio_init(uint64_t boot_time_us) {
+    startup_mute_until_us = boot_time_us + AUDIO_STARTUP_MUTE_US;
     // One stereo frame contains two 32-bit samples, or eight bytes.
     static audio_buffer_format_t buffer_format = {.format = &stream_format, .sample_stride = 8};
     producer_pool = audio_new_producer_pool(&buffer_format, AUDIO_POOL_BUFFERS, AUDIO_BUFFER_FRAMES);
@@ -786,6 +799,10 @@ void usb_audio_init(void) {
 }
 
 void usb_audio_task(void) {
+    if (startup_mute_active && time_us_64() >= startup_mute_until_us) {
+        startup_mute_active = false;
+        request_transition();
+    }
     tud_task();
 
     // Treat both opening/closing COM3 and USB unmount/remount as a CDC

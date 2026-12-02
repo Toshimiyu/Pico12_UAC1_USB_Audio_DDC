@@ -55,6 +55,8 @@ add_executable(${FIRMWARE_NAME}
     usb_sound_card.c
     usb_audio.c
     usb_descriptors.c
+    display_rta.c
+    spectrum.c
     tinyusb/src/tusb.c
     tinyusb/src/common/tusb_fifo.c
     tinyusb/src/device/usbd.c
@@ -81,6 +83,7 @@ target_link_libraries(${FIRMWARE_NAME} PRIVATE
     pico_audio_i2s
     hardware_dma
     hardware_pio
+    hardware_spi
     hardware_irq
     hardware_vreg
 )

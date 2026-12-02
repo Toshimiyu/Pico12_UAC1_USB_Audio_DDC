@@ -17,6 +17,7 @@
 #include "hardware/gpio.h"
 #include "usb_audio.h"
 #include "Common.h"
+#include "display_rta.h"
 
 static volatile bool audio_core1_ready;
 
@@ -42,22 +43,32 @@ static void audio_core1_entry(void) {
     __sev();
     while (true) {
         audio_i2s_core1_task();
+        if (display_rta_service()) continue;
         // Sleep until an event, such as a rate-change request, wakes this core.
         __wfe();
     }
 }
 
 int main(void) {
+    uint64_t boot_time_us = time_us_64();
     stdio_init_all();
     puts("Pico12_UAC1_USB_Audio_DDC (TinyUSB)");
     // USB/audio buffers and the initial board-spec system clock are prepared
     // on Core0 before Core1 claims the I2S PIO and DMA resources.
     audio_i2s_set_initial_sys_clock(AUDIO_DEFAULT_RATE);
-    usb_audio_init();
+    display_rta_init();
+    usb_audio_init(boot_time_us);
     multicore_launch_core1(audio_core1_entry);
     while (!audio_core1_ready) tight_loop_contents();
+    uint32_t display_wake_us = time_us_32();
     while (true) {
         usb_audio_task();
+        // Wake the display for peak release even when there is no USB PCM.
+        uint32_t now = time_us_32();
+        if (now - display_wake_us >= 10000u) {
+            display_wake_us = now;
+            __sev();
+        }
         // TinyUSB manual-feedback mode disables SOF interrupts. If the host
         // pauses isochronous traffic during a format switch, no USB transfer
         // IRQ may arrive to wake Core0. Keep the feedback/state machine alive
