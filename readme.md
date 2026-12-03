@@ -248,3 +248,7 @@ Modifications:
 Copyright (c) 2026, Toshimiyu
 
 主な改修：LUFAからTinyUSBへの移行、UAC1化、Pico/Pico 2対応、16/24bitと最大96kHz対応、PI水位制御、フィードバック制御、レート切替時のPCMフェードおよびI²S状態回復。
+
+## USB VID / PID
+
+USB識別子は VID: `0x2E8A` / PID: `0xFEDD` です。本プロジェクト向けの正式なPID割り当て（登録）は確認されておらず、暫定的に使用しています。配布前に[Raspberry PiのPID割り当て](https://github.com/raspberrypi/usb-pid)を確認し、必要な割り当てを取得してください。

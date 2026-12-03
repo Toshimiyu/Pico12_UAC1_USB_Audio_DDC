@@ -246,3 +246,7 @@ Modifications:
 Copyright (c) 2026, Toshimiyu
 
 Major changes include the migration from LUFA to TinyUSB, UAC1 support, Pico/Pico 2 support, 16/24-bit audio up to 96 kHz, PI buffer-level control, USB feedback control, PCM fades during rate changes, and I²S stream-state recovery.
+
+## USB VID / PID
+
+The USB identifier is VID: `0x2E8A` / PID: `0xFEDD`. Formal PID allocation (registration) for this project has not been confirmed; these values are used provisionally. Before distribution, check [Raspberry Pi's PID allocation process](https://github.com/raspberrypi/usb-pid) and obtain the necessary allocation.
